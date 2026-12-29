@@ -78,13 +78,44 @@ pro[] run_percent_tests(): int = {
 
     // Lossy decode preserves malformed % literally
     bad = bad + expect_true("percent decode_lossy preserves 100% ok", libcode::percent::decode_lossy("100% ok %20 %2") == "100% ok   %2");
+    bad = bad + expect_true("percent decode_lossy %%20 -> % ", libcode::percent::decode_lossy("%%20") == "% ");
 
-    // Zero-alloc encode_into and decode_into with transactional rollback
+    // Binary decode_bytes (%FF%00), lone % at EOF, and %2G exact offset
+    var empty: vec[u8] = {};
+    var bin_dec: vec[u8] = libcode::percent::decode_bytes("%FF%00") || [cln]empty;
+    var bin_want: vec[u8] = { 255, 0 };
+    bad = bad + expect_true("percent decode_bytes %FF%00 -> {255, 0}", bytes_eq([bor]bin_dec, [bor]bin_want));
+
+    var[mut] lone_pct_ok: bol = false;
+    var _lp: str = libcode::percent::decode("abc%") || on(e) {
+        lone_pct_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::UnexpectedEof) and e.offset == 3;
+        ""
+    };
+    var[mut] bad_lo_ok: bol = false;
+    var _blo: str = libcode::percent::decode("%2G") || on(e) {
+        bad_lo_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte)
+        and e.offset == 2
+        and e.byte_val == 71;
+        ""
+    };
+    bad = bad + expect_true("percent lone % at EOF and %2G exact offset", lone_pct_ok and bad_lo_ok);
+
+    // Zero-alloc encode_into and decode_into happy paths & transactional rollback
     var[mut] enc_buf: vec[u8] = { 91 };
     var path_in: vec[u8] = .str_bytes("/a b/c");
     libcode::percent::encode_into([mut, bor]enc_buf, [bor]path_in, libcode::PercentSet::Path);
     enc_buf.push(93);
     bad = bad + expect_true("percent encode_into", .str_from_bytes(enc_buf) == "[/a%20b/c]");
+
+    var[mut] dec_form_buf: vec[u8] = {};
+    var form_src: vec[u8] = .str_bytes("a+b%21");
+    var form_w: int = libcode::percent::decode_into([mut, bor]dec_form_buf, [bor]form_src, true, true) || -1;
+    var[mut] dec_lossy_buf: vec[u8] = {};
+    var lossy_src: vec[u8] = .str_bytes("100%25+%%20%2");
+    var lossy_w: int = libcode::percent::decode_into([mut, bor]dec_lossy_buf, [bor]lossy_src, true, false) || -1;
+    bad = bad + expect_true("percent decode_into form_plus and lossy happy paths",
+        form_w == 4 and .str_from_bytes(dec_form_buf) == "a b!"
+        and lossy_w == 9 and .str_from_bytes(dec_lossy_buf) == "100% % %2");
 
     var[mut] rb_buf: vec[u8] = { 222, 173 };
     var bad_src: vec[u8] = .str_bytes("ok%20%ZZ");

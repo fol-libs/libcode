@@ -64,7 +64,7 @@ pro[] varint_demo(): non = {
 pro[] id_demo(): non = {
     // Monotonic RFC 9562 UUID v7
     var[mut] u7_clk: libcode::UuidV7Clock = libcode::uuid::v7_clock_new();
-    var u7: libcode::Uuid = libcode::uuid::v7_monotonic([mut, bor]u7_clk);
+    var u7: libcode::Uuid = libcode::uuid::v7_monotonic([mut, bor]u7_clk) || libcode::uuid::nil();
 
     // Monotonic 26-char Crockford ULID
     var[mut] ulid_clk: libcode::UlidClock = libcode::ulid::clock_new();

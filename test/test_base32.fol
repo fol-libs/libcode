@@ -64,10 +64,16 @@ pro[] run_base32_tests(): int = {
     bad = bad + expect_true("b32hex enc foobar", libcode::base32::encode_hex([bor]v6) == "CPNMUOJ1E8======");
     bad = bad + expect_true("b32hex dec foobar", .str_from_bytes(libcode::base32::decode_hex("CPNMUOJ1E8======") || [cln]empty) == "foobar");
 
-    // Non-canonical trailing bit rejection (strict vs non-canonical config)
-    bad = bad + test_b32_err("b32 non-canonical MZ======", "MZ======", [bor]cfg_std, libcode::CodeErrorKind::NonCanonical, 1);
+    // Non-canonical trailing bit rejection on all 4 partial lengths (2, 4, 5, 7)
+    bad = bad + test_b32_err("b32 non-canonical rem=2 MZ======", "MZ======", [bor]cfg_std, libcode::CodeErrorKind::NonCanonical, 1);
+    bad = bad + test_b32_err("b32 non-canonical rem=4 MZXR====", "MZXR====", [bor]cfg_std, libcode::CodeErrorKind::NonCanonical, 3);
+    bad = bad + test_b32_err("b32 non-canonical rem=5 MZXW7===", "MZXW7===", [bor]cfg_std, libcode::CodeErrorKind::NonCanonical, 4);
+    bad = bad + test_b32_err("b32 non-canonical rem=7 MZXW6YR=", "MZXW6YR=", [bor]cfg_std, libcode::CodeErrorKind::NonCanonical, 6);
     bad = bad + expect_true("b32 non-canonical allowed when disabled",
         .str_from_bytes(libcode::base32::decode_with("MZ======", [bor]cfg_noncanon) || [cln]empty) == "f");
+
+    // Hyphen rejected when ignore_hyphens = false
+    bad = bad + test_b32_err("b32 hyphen rejected when ignore_hyphens=false", "MZXW-6===", [bor]cfg_std, libcode::CodeErrorKind::InvalidByte, 4);
 
     // Invalid remainder lengths (1, 3, 6)
     bad = bad + test_b32_err("b32 rem==1 invalid length", "M", [bor]cfg_np, libcode::CodeErrorKind::InvalidLength, 1);
@@ -127,6 +133,24 @@ pro[] run_base32_tests(): int = {
         0
     };
     bad = bad + expect_true("crockford corrupted check symbol -> InvalidChecksum", chk_err_ok);
+
+    // Crockford u64 exact max ("FZZZZZZZZZZZZ") vs exact overflow ("G000000000000")
+    var c_u64_max: u64 = libcode::base32::decode_crockford_u64("FZZZZZZZZZZZZ", false) || 0;
+    var[mut] c_u64_ovf: bol = false;
+    var _c_ovf: u64 = libcode::base32::decode_crockford_u64("G000000000000", false) || on(e) {
+        c_u64_ovf = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow);
+        0
+    };
+    bad = bad + expect_true("crockford u64 max FZZZZZZZZZZZZ and overflow G000000000000",
+        c_u64_max == 18446744073709551615 and c_u64_ovf);
+
+    // encode_into and decode_into happy path
+    var[mut] b32_ebuf: vec[u8] = {};
+    libcode::base32::encode_into([mut, bor]b32_ebuf, [bor]v6, [bor]cfg_std);
+    var[mut] b32_dbuf: vec[u8] = {};
+    var b32_wrote: int = libcode::base32::decode_into([mut, bor]b32_dbuf, [bor]b32_ebuf, [bor]cfg_std) || -1;
+    bad = bad + expect_true("b32 encode_into/decode_into happy path",
+        .str_from_bytes(b32_ebuf) == "MZXW6YTBOI======" and b32_wrote == 6 and bytes_eq([bor]v6, [bor]b32_dbuf));
 
     // Transactional rollback on decode_into error
     var[mut] rb_out: vec[u8] = { 222, 173 };

@@ -1,0 +1,468 @@
+// Seeded 1,000-iteration roundtrip and arbitrary-garbage crash-resistance fuzz suites across all 12 codecs/IDs.
+
+pro fill_rand_bytes(rng[mut, bor]: std::rand::Rng, out[mut, bor]: vec[u8], n: int): non = {
+    out.reserve(.len(out) + n);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var d: std::rand::Draw = std::rand::next_range(rng, 0, 256);
+        rng = d.rng;
+        out.push(to_u8(d.value));
+        i = i + 1;
+    };
+    return;
+};
+
+pro fill_rand_ascii_str(rng[mut, bor]: std::rand::Rng, n: int): str = {
+    var[mut] buf: vec[u8] = {};
+    buf.reserve(n);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var d: std::rand::Draw = std::rand::next_range(rng, 0, 128);
+        rng = d.rng;
+        buf.push(to_u8(d.value));
+        i = i + 1;
+    };
+    return .str_from_bytes(buf);
+};
+
+pro fill_rand_utf8_label(rng[mut, bor]: std::rand::Rng, chars: int): str = {
+    var[mut] buf: vec[u8] = {};
+    buf.reserve(chars * 4);
+    var[mut] i: int = 0;
+    loop (i < chars) {
+        var d: std::rand::Draw = std::rand::next_range(rng, 0, 40);
+        rng = d.rng;
+        if (d.value < 26) {
+            buf.push(to_u8(97 + d.value));
+        } else if (d.value < 36) {
+            buf.push(to_u8(48 + (d.value - 26)));
+        } else if (d.value == 36) {
+            buf.push(45);
+        } else if (d.value == 37) {
+            buf.push(0xC3);
+            buf.push(0xA9);
+        } else if (d.value == 38) {
+            buf.push(0xE4);
+            buf.push(0xB8);
+            buf.push(0xAD);
+        } else {
+            buf.push(0xF0);
+            buf.push(0x9F);
+            buf.push(0x9A);
+            buf.push(0x80);
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(buf);
+};
+
+pro next_rand_u64(rng[mut, bor]: std::rand::Rng): u64 = {
+    var d0: std::rand::Draw = std::rand::next_range(rng, 0, 65536);
+    rng = d0.rng;
+    var d1: std::rand::Draw = std::rand::next_range(rng, 0, 65536);
+    rng = d1.rng;
+    var d2: std::rand::Draw = std::rand::next_range(rng, 0, 65536);
+    rng = d2.rng;
+    var d3: std::rand::Draw = std::rand::next_range(rng, 0, 65536);
+    rng = d3.rng;
+    var w0: u64 = .narrow(d0.value) || 0;
+    var w1: u64 = .narrow(d1.value) || 0;
+    var w2: u64 = .narrow(d2.value) || 0;
+    var w3: u64 = .narrow(d3.value) || 0;
+    return (((((w0 * 65536) + w1) * 65536) + w2) * 65536) + w3;
+};
+
+fun mb_encoding_by_idx(idx: int): libcode::MultibaseEncoding = {
+    var m: int = idx % 12;
+    if (m == 0) { return libcode::MultibaseEncoding::Base16Lower; };
+    if (m == 1) { return libcode::MultibaseEncoding::Base16Upper; };
+    if (m == 2) { return libcode::MultibaseEncoding::Base32Lower; };
+    if (m == 3) { return libcode::MultibaseEncoding::Base32Upper; };
+    if (m == 4) { return libcode::MultibaseEncoding::Base32HexLower; };
+    if (m == 5) { return libcode::MultibaseEncoding::Base32HexUpper; };
+    if (m == 6) { return libcode::MultibaseEncoding::Base58Btc; };
+    if (m == 7) { return libcode::MultibaseEncoding::Base58Flickr; };
+    if (m == 8) { return libcode::MultibaseEncoding::Base64; };
+    if (m == 9) { return libcode::MultibaseEncoding::Base64Pad; };
+    if (m == 10) { return libcode::MultibaseEncoding::Base64Url; };
+    return libcode::MultibaseEncoding::Base64UrlPad;
+};
+
+pro[] fuzz_hex(rng[mut, bor]: std::rand::Rng): int = {
+    var empty: vec[u8] = {};
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 129);
+        rng = dl.rng;
+        var[mut] raw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]raw, dl.value);
+
+        var e1: str = libcode::hex::encode([bor]raw);
+        var d1: vec[u8] = libcode::hex::decode(e1) || [cln]empty;
+        if (not bytes_eq([bor]raw, [bor]d1)) { ok = false; };
+
+        var[mut] ebuf: vec[u8] = {};
+        libcode::hex::encode_into([mut, bor]ebuf, [bor]raw, (it % 2) == 1);
+        var[mut] dbuf: vec[u8] = {};
+        var wrote: int = libcode::hex::decode_into([mut, bor]dbuf, [bor]ebuf) || -1;
+        if (wrote != .len(raw) or not bytes_eq([bor]raw, [bor]dbuf)) { ok = false; };
+
+        var _g1: bol = check(libcode::hex::decode_bytes([bor]raw));
+        var[mut] gbuf: vec[u8] = { 42 };
+        var _g2: bol = check(libcode::hex::decode_into([mut, bor]gbuf, [bor]raw));
+        it = it + 1;
+    };
+    return expect_true("fuzz hex 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_base64(rng[mut, bor]: std::rand::Rng): int = {
+    var empty: vec[u8] = {};
+    var cfg_std: libcode::Base64Config = libcode::base64::cfg_standard();
+    var cfg_url: libcode::Base64Config = libcode::base64::cfg_url_safe_no_pad();
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 129);
+        rng = dl.rng;
+        var[mut] raw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]raw, dl.value);
+
+        var e1: str = libcode::base64::encode([bor]raw);
+        var d1: vec[u8] = libcode::base64::decode(e1) || [cln]empty;
+        var e2: str = libcode::base64::encode_url_no_pad([bor]raw);
+        var d2: vec[u8] = libcode::base64::decode_url_no_pad(e2) || [cln]empty;
+        if (not bytes_eq([bor]raw, [bor]d1) or not bytes_eq([bor]raw, [bor]d2)) { ok = false; };
+
+        var[mut] ebuf: vec[u8] = {};
+        libcode::base64::encode_into([mut, bor]ebuf, [bor]raw, [bor]cfg_std);
+        var[mut] dbuf: vec[u8] = {};
+        var wrote: int = libcode::base64::decode_into([mut, bor]dbuf, [bor]ebuf, [bor]cfg_std) || -1;
+        if (wrote != .len(raw) or not bytes_eq([bor]raw, [bor]dbuf)) { ok = false; };
+
+        var _g1: bol = check(libcode::base64::decode_bytes_with([bor]raw, [bor]cfg_std));
+        var _g2: bol = check(libcode::base64::decode_bytes_with([bor]raw, [bor]cfg_url));
+        it = it + 1;
+    };
+    return expect_true("fuzz base64 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_base32(rng[mut, bor]: std::rand::Rng): int = {
+    var empty: vec[u8] = {};
+    var cfg_std: libcode::Base32Config = libcode::base32::cfg_standard();
+    var cfg_crock: libcode::Base32Config = libcode::base32::cfg_crockford();
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 129);
+        rng = dl.rng;
+        var[mut] raw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]raw, dl.value);
+
+        var e1: str = libcode::base32::encode([bor]raw);
+        var d1: vec[u8] = libcode::base32::decode(e1) || [cln]empty;
+        var e2: str = libcode::base32::encode_hex([bor]raw);
+        var d2: vec[u8] = libcode::base32::decode_hex(e2) || [cln]empty;
+        var e3: str = libcode::base32::encode_crockford([bor]raw);
+        var d3: vec[u8] = libcode::base32::decode_crockford(e3) || [cln]empty;
+        if (not bytes_eq([bor]raw, [bor]d1)
+            or not bytes_eq([bor]raw, [bor]d2)
+            or not bytes_eq([bor]raw, [bor]d3)) {
+            ok = false;
+        };
+
+        var[mut] ebuf: vec[u8] = {};
+        libcode::base32::encode_into([mut, bor]ebuf, [bor]raw, [bor]cfg_std);
+        var[mut] dbuf: vec[u8] = {};
+        var wrote: int = libcode::base32::decode_into([mut, bor]dbuf, [bor]ebuf, [bor]cfg_std) || -1;
+        if (wrote != .len(raw) or not bytes_eq([bor]raw, [bor]dbuf)) { ok = false; };
+
+        var[mut] gbuf: vec[u8] = {};
+        var _g1: bol = check(libcode::base32::decode_into([mut, bor]gbuf, [bor]raw, [bor]cfg_std));
+        var _g2: bol = check(libcode::base32::decode_into([mut, bor]gbuf, [bor]raw, [bor]cfg_crock));
+        it = it + 1;
+    };
+    return expect_true("fuzz base32 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_base58(rng[mut, bor]: std::rand::Rng): int = {
+    var empty: vec[u8] = {};
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 49);
+        rng = dl.rng;
+        var[mut] raw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]raw, dl.value);
+
+        var e_btc: str = libcode::base58::encode([bor]raw);
+        var d_btc: vec[u8] = libcode::base58::decode(e_btc) || [cln]empty;
+        var e_flk: str = libcode::base58::encode_with([bor]raw, libcode::Base58Alphabet::Flickr);
+        var d_flk: vec[u8] = libcode::base58::decode_with(e_flk, libcode::Base58Alphabet::Flickr) || [cln]empty;
+        var e_rip: str = libcode::base58::encode_with([bor]raw, libcode::Base58Alphabet::Ripple);
+        var d_rip: vec[u8] = libcode::base58::decode_with(e_rip, libcode::Base58Alphabet::Ripple) || [cln]empty;
+        var e_chk: str = libcode::base58::encode_check([bor]raw);
+        var d_chk: vec[u8] = libcode::base58::decode_check(e_chk) || [cln]empty;
+        if (not bytes_eq([bor]raw, [bor]d_btc)
+            or not bytes_eq([bor]raw, [bor]d_flk)
+            or not bytes_eq([bor]raw, [bor]d_rip)
+            or not bytes_eq([bor]raw, [bor]d_chk)) {
+            ok = false;
+        };
+
+        var[mut] gbuf: vec[u8] = {};
+        var _g1: bol = check(libcode::base58::decode_into([mut, bor]gbuf, [bor]raw, libcode::Base58Alphabet::Bitcoin));
+        var gstr: str = fill_rand_ascii_str(rng, dl.value);
+        var _g2: bol = check(libcode::base58::decode_check(gstr));
+        it = it + 1;
+    };
+    return expect_true("fuzz base58 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_base85(rng[mut, bor]: std::rand::Rng): int = {
+    var empty: vec[u8] = {};
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 129);
+        rng = dl.rng;
+        var[mut] raw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]raw, dl.value);
+
+        var e_a85: str = libcode::base85::encode_ascii85([bor]raw, (it % 2) == 0);
+        var d_a85: vec[u8] = libcode::base85::decode_ascii85(e_a85) || [cln]empty;
+        var e_rfc: str = libcode::base85::encode_rfc1924([bor]raw);
+        var d_rfc: vec[u8] = libcode::base85::decode_rfc1924(e_rfc) || [cln]empty;
+        if (not bytes_eq([bor]raw, [bor]d_a85) or not bytes_eq([bor]raw, [bor]d_rfc)) {
+            ok = false;
+        };
+
+        var zlen: int = (dl.value / 4) * 4;
+        var[mut] zraw: vec[u8] = {};
+        var[mut] k: int = 0;
+        loop (k < zlen) {
+            zraw.push(raw[k]);
+            k = k + 1;
+        };
+        var e_z85: str = libcode::base85::encode_z85([bor]zraw) || "";
+        var d_z85: vec[u8] = libcode::base85::decode_z85(e_z85) || [cln]empty;
+        if (not bytes_eq([bor]zraw, [bor]d_z85)) { ok = false; };
+
+        var[mut] gbuf: vec[u8] = {};
+        var _g1: bol = check(libcode::base85::decode_into([mut, bor]gbuf, [bor]raw, libcode::Base85Variant::Ascii85));
+        var _g2: bol = check(libcode::base85::decode_into([mut, bor]gbuf, [bor]raw, libcode::Base85Variant::Z85));
+        var _g3: bol = check(libcode::base85::decode_into([mut, bor]gbuf, [bor]raw, libcode::Base85Variant::Rfc1924));
+        it = it + 1;
+    };
+    return expect_true("fuzz base85 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_bech32(rng[mut, bor]: std::rand::Rng): int = {
+    var empty: vec[u8] = {};
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 129);
+        rng = dl.rng;
+        var[mut] raw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]raw, dl.value);
+
+        var[mut] v: libcode::Bech32Variant = libcode::Bech32Variant::Bech32;
+        if ((it % 2) == 1) { v = libcode::Bech32Variant::Bech32m; };
+        var enc: str = libcode::bech32::encode_bytes_limit("bc", [bor]raw, v, 300) || "";
+        var fallback: libcode::Bech32Decoded = { hrp = "", data = [cln]empty, variant = v };
+        var dec: libcode::Bech32Decoded = libcode::bech32::decode_bytes_limit(enc, 300) || fallback;
+        if (dec.hrp != "bc" or not bytes_eq([bor]raw, [bor]dec.data)) { ok = false; };
+
+        var gstr: str = fill_rand_ascii_str(rng, dl.value);
+        var _g1: bol = check(libcode::bech32::decode_limit(gstr, 300));
+        var _g2: bol = check(libcode::bech32::decode_bytes_limit(gstr, 300));
+        it = it + 1;
+    };
+    return expect_true("fuzz bech32 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_punycode(rng[mut, bor]: std::rand::Rng): int = {
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 32);
+        rng = dl.rng;
+        var lbl: str = fill_rand_utf8_label(rng, dl.value);
+        var enc: str = libcode::punycode::encode(lbl) || "ERR";
+        var dec: str = libcode::punycode::decode(enc) || "ERR2";
+        if (dec != lbl) { ok = false; };
+
+        var gstr: str = fill_rand_ascii_str(rng, dl.value + 1);
+        var[mut] graw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]graw, dl.value + 1);
+        var _g1: bol = check(libcode::punycode::decode(gstr));
+        var _g2: bol = check(libcode::punycode::decode_domain(gstr));
+        var _g3: bol = check(libcode::punycode::encode_bytes([bor]graw));
+        it = it + 1;
+    };
+    return expect_true("fuzz punycode 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_percent(rng[mut, bor]: std::rand::Rng): int = {
+    var empty: vec[u8] = {};
+    var[mut] custom_tbl: arr[bol, 256] = libcode::percent::safe_table_for(libcode::PercentSet::Unreserved);
+    custom_tbl[47] = true;
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 129);
+        rng = dl.rng;
+        var[mut] raw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]raw, dl.value);
+
+        var e1: str = libcode::percent::encode_bytes([bor]raw, libcode::PercentSet::Unreserved);
+        var d1: vec[u8] = libcode::percent::decode_bytes(e1) || [cln]empty;
+        var e2: str = libcode::percent::encode_bytes([bor]raw, libcode::PercentSet::Form);
+        var[mut] d2: vec[u8] = {};
+        var e2_b: vec[u8] = .str_bytes(e2);
+        var _w2: int = libcode::percent::decode_into([mut, bor]d2, [bor]e2_b, true, true) || -1;
+        var e3: str = libcode::percent::encode_custom_bytes([bor]raw, [bor]custom_tbl);
+        var d3: vec[u8] = libcode::percent::decode_bytes(e3) || [cln]empty;
+        if (not bytes_eq([bor]raw, [bor]d1)
+            or not bytes_eq([bor]raw, [bor]d2)
+            or not bytes_eq([bor]raw, [bor]d3)) {
+            ok = false;
+        };
+
+        var[mut] gbuf: vec[u8] = {};
+        var _g1: bol = check(libcode::percent::decode_into([mut, bor]gbuf, [bor]raw, false, true));
+        var _g2: bol = check(libcode::percent::decode_into([mut, bor]gbuf, [bor]raw, true, false));
+        it = it + 1;
+    };
+    return expect_true("fuzz percent 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_varint(rng[mut, bor]: std::rand::Rng): int = {
+    var vr_zero: libcode::VarintResult = { value = 0, consumed = 0 };
+    var sr_zero: libcode::SignedVarintResult = { value = 0, consumed = 0 };
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var uval: u64 = next_rand_u64(rng);
+        var[mut] ubuf: vec[u8] = {};
+        var uw: int = libcode::varint::uleb128_encode_into([mut, bor]ubuf, uval);
+        var ur: libcode::VarintResult = libcode::varint::uleb128_decode_canonical_at([bor]ubuf, 0) || vr_zero;
+        if (ur.value != uval or ur.consumed != uw) { ok = false; };
+
+        var sval: i64 = libcode::varint::zigzag_decode_u64(uval);
+        if (libcode::varint::zigzag_encode_i64(sval) != uval) { ok = false; };
+        var[mut] sbuf: vec[u8] = {};
+        var sw: int = libcode::varint::sleb128_encode_into([mut, bor]sbuf, sval);
+        var sr: libcode::SignedVarintResult = libcode::varint::sleb128_decode_canonical_at([bor]sbuf, 0) || sr_zero;
+        if (sr.value != sval or sr.consumed != sw) { ok = false; };
+
+        var qval: u64 = uval % (libcode::varint::QUIC_MAX_VARINT + 1);
+        var[mut] qbuf: vec[u8] = {};
+        var qw: int = libcode::varint::quic_encode_into([mut, bor]qbuf, qval) || -1;
+        var qr: libcode::VarintResult = libcode::varint::quic_decode_canonical_at([bor]qbuf, 0) || vr_zero;
+        if (qr.value != qval or qr.consumed != qw) { ok = false; };
+
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 32);
+        rng = dl.rng;
+        var[mut] graw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]graw, dl.value);
+        var _g1: bol = check(libcode::varint::uleb128_decode_at([bor]graw, 0));
+        var _g2: bol = check(libcode::varint::uleb128_decode_canonical_at([bor]graw, 0));
+        var _g3: bol = check(libcode::varint::sleb128_decode_at([bor]graw, 0));
+        var _g4: bol = check(libcode::varint::sleb128_decode_canonical_at([bor]graw, 0));
+        var _g5: bol = check(libcode::varint::quic_decode_at([bor]graw, 0));
+        var _g6: bol = check(libcode::varint::quic_decode_canonical_at([bor]graw, 0));
+        it = it + 1;
+    };
+    return expect_true("fuzz varint 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_multibase(rng[mut, bor]: std::rand::Rng): int = {
+    var empty: vec[u8] = {};
+    var[mut] ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var enc_kind: libcode::MultibaseEncoding = mb_encoding_by_idx(it);
+        var[mut] max_len: int = 129;
+        if ((it % 12) == 6 or (it % 12) == 7) { max_len = 49; };
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, max_len);
+        rng = dl.rng;
+        var[mut] raw: vec[u8] = {};
+        fill_rand_bytes(rng, [mut, bor]raw, dl.value);
+
+        var encoded: str = libcode::multibase::encode(enc_kind, [bor]raw);
+        var fb: libcode::MultibaseDecoded = { encoding = enc_kind, prefix = 0, bytes = [cln]empty };
+        var dec: libcode::MultibaseDecoded = libcode::multibase::decode(encoded) || fb;
+        if (dec.prefix != libcode::multibase::prefix_of(enc_kind) or not bytes_eq([bor]raw, [bor]dec.bytes)) {
+            ok = false;
+        };
+
+        var gstr: str = fill_rand_ascii_str(rng, dl.value);
+        var _g1: bol = check(libcode::multibase::decode(gstr));
+        it = it + 1;
+    };
+    return expect_true("fuzz multibase 1000-iter roundtrip + garbage", ok);
+};
+
+pro[] fuzz_uuid_and_ulid(rng[mut, bor]: std::rand::Rng): int = {
+    var u_nil: libcode::Uuid = libcode::uuid::nil();
+    var l_nil: libcode::Ulid = libcode::ulid::nil();
+    var[mut] u_ok: bol = true;
+    var[mut] l_ok: bol = true;
+    var[mut] it: int = 0;
+    loop (it < 1000) {
+        var[mut] raw16: arr[u8, 16];
+        var[mut] k: int = 0;
+        loop (k < 16) {
+            var d: std::rand::Draw = std::rand::next_range(rng, 0, 256);
+            rng = d.rng;
+            raw16[k] = to_u8(d.value);
+            k = k + 1;
+        };
+
+        var u: libcode::Uuid = libcode::uuid::from_bytes(raw16);
+        var p_h: libcode::Uuid = libcode::uuid::parse(libcode::uuid::to_hyphenated([bor]u)) || u_nil;
+        var p_s: libcode::Uuid = libcode::uuid::parse(libcode::uuid::to_simple([bor]u)) || u_nil;
+        var p_u: libcode::Uuid = libcode::uuid::parse(libcode::uuid::to_urn([bor]u)) || u_nil;
+        var p_b: libcode::Uuid = libcode::uuid::parse(libcode::uuid::to_braced([bor]u)) || u_nil;
+        if (not libcode::uuid::eq([bor]u, [bor]p_h)
+            or not libcode::uuid::eq([bor]u, [bor]p_s)
+            or not libcode::uuid::eq([bor]u, [bor]p_u)
+            or not libcode::uuid::eq([bor]u, [bor]p_b)) {
+            u_ok = false;
+        };
+
+        var l: libcode::Ulid = libcode::ulid::from_bytes(raw16);
+        var l_s: str = libcode::ulid::to_str([bor]l);
+        var l_p: libcode::Ulid = libcode::ulid::parse(l_s) || l_nil;
+        if (not libcode::ulid::eq([bor]l, [bor]l_p)) { l_ok = false; };
+
+        var dl: std::rand::Draw = std::rand::next_range(rng, 0, 64);
+        rng = dl.rng;
+        var gstr: str = fill_rand_ascii_str(rng, dl.value);
+        var _gu: bol = check(libcode::uuid::parse(gstr));
+        var _gl: bol = check(libcode::ulid::parse(gstr));
+        it = it + 1;
+    };
+    var bad1: int = expect_true("fuzz uuid 1000-iter roundtrip + garbage", u_ok);
+    var bad2: int = expect_true("fuzz ulid 1000-iter roundtrip + garbage", l_ok);
+    return bad1 + bad2;
+};
+
+pro[] run_fuzz_tests(): int = {
+    var[mut] rng: std::rand::Rng = std::rand::seeded(20261229);
+    var[mut] bad: int = 0;
+    bad = bad + fuzz_hex([mut, bor]rng);
+    bad = bad + fuzz_base64([mut, bor]rng);
+    bad = bad + fuzz_base32([mut, bor]rng);
+    bad = bad + fuzz_base58([mut, bor]rng);
+    bad = bad + fuzz_base85([mut, bor]rng);
+    bad = bad + fuzz_bech32([mut, bor]rng);
+    bad = bad + fuzz_punycode([mut, bor]rng);
+    bad = bad + fuzz_percent([mut, bor]rng);
+    bad = bad + fuzz_varint([mut, bor]rng);
+    bad = bad + fuzz_multibase([mut, bor]rng);
+    bad = bad + fuzz_uuid_and_ulid([mut, bor]rng);
+    return bad;
+};

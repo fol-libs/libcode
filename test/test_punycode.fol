@@ -35,8 +35,13 @@ pro[] run_punycode_tests(): int = {
     bad = bad + expect_true("puny domain encode", dom_enc == "xn--mnchen-3ya.de");
     bad = bad + expect_true("puny domain decode", dom_dec == "münchen.de");
     bad = bad + expect_true("puny domain trailing dot", (libcode::punycode::encode_domain("bücher.de.") || "") == "xn--bcher-kva.de.");
+    bad = bad + expect_true("puny pure ASCII example- -> example", (libcode::punycode::decode("example-") || "") == "example");
+    var multi_enc: str = libcode::punycode::encode_domain("bücher.münchen.de") || "";
+    var multi_dec: str = libcode::punycode::decode_domain(multi_enc) || "";
+    bad = bad + expect_true("puny multi-label domain roundtrip",
+        multi_enc == "xn--bcher-kva.xn--mnchen-3ya.de" and multi_dec == "bücher.münchen.de");
 
-    // Error handling: invalid digit, truncated variable-length int, overflow
+    // Error handling: invalid digit, truncated variable-length int, overflow, invalid UTF-8, surrogate U+D800
     bad = bad + expect_true("puny invalid char rejected", check(libcode::punycode::decode("abc-!@#")));
     bad = bad + expect_true("puny truncated delta rejected", check(libcode::punycode::decode("abc-z")));
     var[mut] ovf_ok: bol = false;
@@ -45,6 +50,33 @@ pro[] run_punycode_tests(): int = {
         ""
     };
     bad = bad + expect_true("puny overflow rejected", ovf_ok);
+
+    var bad_utf8_ff: vec[u8] = { 0xFF };
+    var bad_utf8_overlong: vec[u8] = { 0xC0, 0xAF };
+    var bad_utf8_trunc: vec[u8] = { 0xE2, 0x82 };
+    var[mut] u_ff_ok: bol = false;
+    var _u1: str = libcode::punycode::encode_bytes([bor]bad_utf8_ff) || on(e) {
+        u_ff_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte) and e.offset == 0;
+        ""
+    };
+    var[mut] u_ov_ok: bol = false;
+    var _u2: str = libcode::punycode::encode_bytes([bor]bad_utf8_overlong) || on(e) {
+        u_ov_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte) and e.offset == 0;
+        ""
+    };
+    var[mut] u_tr_ok: bol = false;
+    var _u3: str = libcode::punycode::encode_bytes([bor]bad_utf8_trunc) || on(e) {
+        u_tr_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::UnexpectedEof) and e.offset == 0;
+        ""
+    };
+    bad = bad + expect_true("puny invalid UTF-8 0xFF/overlong/truncated rejected", u_ff_ok and u_ov_ok and u_tr_ok);
+
+    var[mut] surr_ok: bol = false;
+    var _surr: str = libcode::punycode::decode("ib9b") || on(e) {
+        surr_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte);
+        ""
+    };
+    bad = bad + expect_true("puny decoded UTF-16 surrogate U+D800 rejected", surr_ok);
 
     return bad;
 };

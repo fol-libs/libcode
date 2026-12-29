@@ -32,8 +32,8 @@ Project recipes are defined in `.make.lua` for [oslo](https://github.com/termwor
 |---|---|
 | `oslo make fmt` | Format all `.fol` files in `build.fol`, `src/`, and `test/` |
 | `oslo make fmt-check` | Fail if any `.fol` file is not formatted |
-| `oslo make check` | Typecheck, borrow-check, and verify all 21 Lean-4 kernel `thm` proofs |
-| `oslo make test` | Compile and run all 13 module test suites (`test/main.fol`) |
+| `oslo make check` | Typecheck, borrow-check, and verify all 25 Lean-4 kernel `thm` proofs |
+| `oslo make test` | Compile and run all 13 module + 1,000-iter fuzz test suites (`test/main.fol`) |
 | `oslo make verify` | Full local gate (`fmt-check` + `check` + `test`) |
 | `oslo make build` | Build release static library into `.fol/install/lib/liblibcode.a` |
 | `oslo make clean` | Remove `.fol/` build artifacts |

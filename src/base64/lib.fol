@@ -504,3 +504,19 @@ encoded_len(n, false) >= 0 = prf {
     unf encoded_len;
     lia;
 };
+
+thm[exp] encoded_len_unpadded_mod4_ne1(n: int):
+0 <= n and n <= 1000000 ->
+encoded_len(n, false) % 4 != 1 = prf {
+    fix h;
+    unf encoded_len;
+    lia;
+};
+
+thm[exp] encoded_len_unpadded_le_padded(n: int):
+0 <= n and n <= 1000000 ->
+encoded_len(n, false) <= encoded_len(n, true) = prf {
+    fix h;
+    unf encoded_len;
+    lia;
+};

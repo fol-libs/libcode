@@ -48,13 +48,44 @@ pro[] run_base85_tests(): int = {
     bad = bad + expect_true("ascii85 partial 2 roundtrip", bytes_eq([bor]p2, [bor]p2_dec));
     bad = bad + expect_true("ascii85 partial 3 roundtrip", bytes_eq([bor]p3, [bor]p3_dec));
 
-    // Mid-group z rejection
+    // Mid-group z/y rejection, unclosed frame, lone tail, empty framed, and partial overflow
     var[mut] midz_ok: bol = false;
     var _midz: vec[u8] = libcode::base85::decode_ascii85("9jzqo") || on(e) {
         midz_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte) and e.offset == 2;
         [cln]empty
     };
     bad = bad + expect_true("ascii85 mid-group z rejected", midz_ok);
+
+    var[mut] midy_ok: bol = false;
+    var _midy: vec[u8] = libcode::base85::decode_ascii85("9jyqo") || on(e) {
+        midy_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte) and e.offset == 2;
+        [cln]empty
+    };
+    bad = bad + expect_true("ascii85 mid-group y rejected", midy_ok);
+
+    var[mut] unclosed_ok: bol = false;
+    var _unc: vec[u8] = libcode::base85::decode_ascii85("<~9jqo^") || on(e) {
+        unclosed_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::UnexpectedEof);
+        [cln]empty
+    };
+    bad = bad + expect_true("ascii85 unclosed <~ frame -> UnexpectedEof", unclosed_ok);
+
+    var[mut] lone_ok: bol = false;
+    var _lone: vec[u8] = libcode::base85::decode_ascii85("!") || on(e) {
+        lone_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidLength);
+        [cln]empty
+    };
+    bad = bad + expect_true("ascii85 lone tail '!' -> InvalidLength", lone_ok);
+
+    var empty_framed: vec[u8] = libcode::base85::decode_ascii85("<~~>") || [cln]empty;
+    bad = bad + expect_true("ascii85 empty framed <~~> -> 0 bytes", .len(empty_framed) == 0);
+
+    var[mut] part_ovf_ok: bol = false;
+    var _povf: vec[u8] = libcode::base85::decode_ascii85("s8W-") || on(e) {
+        part_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow);
+        [cln]empty
+    };
+    bad = bad + expect_true("ascii85 partial overflow s8W- -> Overflow", part_ovf_ok);
 
     // 32-bit exact max (0xFFFFFFFF) vs overflow (0xFFFFFFFF + 1)
     var max_u32: vec[u8] = { 255, 255, 255, 255 };
@@ -90,7 +121,14 @@ pro[] run_base85_tests(): int = {
     var rfc_dec: vec[u8] = libcode::base85::decode_rfc1924(rfc_enc) || [cln]empty;
     bad = bad + expect_true("rfc1924 decode roundtrip", bytes_eq([bor]rfc_in, [bor]rfc_dec));
 
-    // Transactional rollback on decode_into error
+    // Zero-alloc encode_into / decode_into happy path and transactional rollback
+    var[mut] b85_ebuf: vec[u8] = {};
+    var b85_efail: bol = check(libcode::base85::encode_into([mut, bor]b85_ebuf, [bor]z85_in, libcode::Base85Variant::Z85, false));
+    var[mut] b85_dbuf: vec[u8] = {};
+    var b85_wrote: int = libcode::base85::decode_into([mut, bor]b85_dbuf, [bor]b85_ebuf, libcode::Base85Variant::Z85) || -1;
+    bad = bad + expect_true("base85 encode_into/decode_into happy path",
+        not b85_efail and .str_from_bytes(b85_ebuf) == "HelloWorld" and b85_wrote == 8 and bytes_eq([bor]z85_in, [bor]b85_dbuf));
+
     var[mut] rb_buf: vec[u8] = { 222, 173 };
     var bad_z85: vec[u8] = .str_bytes("Hello%nSc1");
     var rb_fail: bol = check(libcode::base85::decode_into([mut, bor]rb_buf, [bor]bad_z85, libcode::Base85Variant::Z85));

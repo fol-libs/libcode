@@ -547,3 +547,33 @@ encoded_len(n, false) >= 0 = prf {
     unf encoded_len;
     lia;
 };
+
+thm[exp] encoded_len_unpadded_valid_rem(n: int):
+0 <= n and n <= 1000000 ->
+encoded_len(n, false) % 8 != 1
+and encoded_len(n, false) % 8 != 3
+and encoded_len(n, false) % 8 != 6 = prf {
+    fix h;
+    hav h1: encoded_len(n, false) % 8 != 1;
+    unf encoded_len;
+    lia;
+    hav h3: encoded_len(n, false) % 8 != 3;
+    unf encoded_len;
+    lia;
+    hav h6: encoded_len(n, false) % 8 != 6;
+    unf encoded_len;
+    lia;
+    ctr;
+    ctr;
+    qed h1;
+    qed h3;
+    qed h6;
+};
+
+thm[exp] encoded_len_unpadded_le_padded(n: int):
+0 <= n and n <= 1000000 ->
+encoded_len(n, false) <= encoded_len(n, true) = prf {
+    fix h;
+    unf encoded_len;
+    lia;
+};

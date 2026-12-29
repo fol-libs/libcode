@@ -87,7 +87,37 @@ pro[] run_ulid_tests(): int = {
         and libcode::ulid::cmp([bor]z_first, [bor]z_second) < 0,
     );
 
-    // OS CSPRNG smoke
+    // OS CSPRNG smoke + aliases (I/L/O), 'U' rejection, randomness/from_bytes, live new_monotonic, clock regression
+    var p_alias: libcode::Ulid = libcode::ulid::parse("01ARYZ6S410000000000000ILO") || u_nil;
+    var p_canon: libcode::Ulid = libcode::ulid::parse("01ARYZ6S410000000000000110") || u_nil;
+    var[mut] u_rej_ok: bol = false;
+    var _u_rej: libcode::Ulid = libcode::ulid::parse("01ARYZ6S41000000000000000U") || on(e) {
+        u_rej_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte) and e.offset == 25;
+        u_nil
+    };
+    bad = bad + expect_true("ulid I/L/O alias parsing and 'U' rejection",
+        libcode::ulid::eq([bor]p_alias, [bor]p_canon) and u_rej_ok);
+
+    var r_got: arr[u8, 10] = libcode::ulid::randomness([bor]u_spec);
+    var u_fb: libcode::Ulid = libcode::ulid::from_bytes(u_spec.bytes);
+    var[mut] r_eq: bol = true;
+    var[mut] ri: int = 0;
+    loop (ri < 10) {
+        if (r_got[ri] != r0[ri]) { r_eq = false; };
+        ri = ri + 1;
+    };
+    bad = bad + expect_true("ulid randomness() and from_bytes()", r_eq and libcode::ulid::eq([bor]u_spec, [bor]u_fb));
+
+    var[mut] clk_reg: libcode::UlidClock = libcode::ulid::clock_new();
+    var reg_a: libcode::Ulid = libcode::ulid::new_monotonic_at([mut, bor]clk_reg, 2000, r0) || u_nil;
+    var reg_b: libcode::Ulid = libcode::ulid::new_monotonic_at([mut, bor]clk_reg, 1000, r0) || u_nil;
+    var[mut] clk_live: libcode::UlidClock = libcode::ulid::clock_new();
+    var lm_a: libcode::Ulid = libcode::ulid::new_monotonic([mut, bor]clk_live) || u_nil;
+    var lm_b: libcode::Ulid = libcode::ulid::new_monotonic([mut, bor]clk_live) || u_nil;
+    bad = bad + expect_true("ulid clock regression & live new_monotonic",
+        libcode::ulid::cmp([bor]reg_a, [bor]reg_b) < 0
+        and libcode::ulid::cmp([bor]lm_a, [bor]lm_b) < 0);
+
     var live_a: libcode::Ulid = libcode::ulid::new();
     var live_b: libcode::Ulid = libcode::ulid::new();
     bad = bad + expect_true("ulid live CSPRNG",

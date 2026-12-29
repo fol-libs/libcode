@@ -42,14 +42,30 @@ pro[] run_base58_tests(): int = {
     bad = bad + expect_true("b58 dec 1111", bytes_eq([bor]v_zeros, [bor]d_zeros));
     bad = bad + expect_true("b58 empty", libcode::base58::encode([bor]empty) == "");
 
-    // Flickr and Ripple alphabets
+    // Exact Flickr and Ripple reference vectors
+    var v_ref: vec[u8] = { 0, 0, 1, 2 };
+    var f_ref: str = libcode::base58::encode_with([bor]v_ref, libcode::Base58Alphabet::Flickr);
+    var r_ref: str = libcode::base58::encode_with([bor]v_ref, libcode::Base58Alphabet::Ripple);
     var f_enc: str = libcode::base58::encode_with([bor]v_hw, libcode::Base58Alphabet::Flickr);
     var f_dec: vec[u8] = libcode::base58::decode_with(f_enc, libcode::Base58Alphabet::Flickr) || [cln]empty;
-    bad = bad + expect_true("b58 flickr roundtrip", bytes_eq([bor]v_hw, [bor]f_dec));
+    bad = bad + expect_true("b58 flickr exact vector & roundtrip", f_ref == "115s" and bytes_eq([bor]v_hw, [bor]f_dec));
 
     var r_enc: str = libcode::base58::encode_with([bor]v_lead, libcode::Base58Alphabet::Ripple);
     var r_dec: vec[u8] = libcode::base58::decode_with(r_enc, libcode::Base58Alphabet::Ripple) || [cln]empty;
-    bad = bad + expect_true("b58 ripple roundtrip", bytes_eq([bor]v_lead, [bor]r_dec));
+    bad = bad + expect_true("b58 ripple exact vector & roundtrip", r_ref == "rrnT" and bytes_eq([bor]v_lead, [bor]r_dec));
+
+    // >21-byte payloads (32B and 64B roundtrip)
+    var[mut] raw32: vec[u8] = {};
+    var[mut] raw64: vec[u8] = {};
+    var[mut] bi: int = 0;
+    loop (bi < 64) {
+        if (bi < 32) { raw32.push(to_u8((bi * 7) + 3)); };
+        raw64.push(to_u8((bi * 13) + 5));
+        bi = bi + 1;
+    };
+    var d32: vec[u8] = libcode::base58::decode(libcode::base58::encode([bor]raw32)) || [cln]empty;
+    var d64: vec[u8] = libcode::base58::decode(libcode::base58::encode([bor]raw64)) || [cln]empty;
+    bad = bad + expect_true("b58 32B & 64B roundtrip", bytes_eq([bor]raw32, [bor]d32) and bytes_eq([bor]raw64, [bor]d64));
 
     // Excluded characters 0, O, I, l with exact offsets
     bad = bad + test_b58_err("b58 reject 0 at offset 0", "0abc", libcode::CodeErrorKind::InvalidByte, 0, 48);
@@ -74,11 +90,28 @@ pro[] run_base58_tests(): int = {
     };
     bad = bad + expect_true("b58check flipped char -> InvalidChecksum", bad_chk_ok);
 
-    // Zero-alloc encode_into and decode_into rollback
+    var[mut] chk_empty_ok: bol = false;
+    var _ce: vec[u8] = libcode::base58::decode_check("") || on(e) {
+        chk_empty_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidLength);
+        [cln]empty
+    };
+    var[mut] chk_short_ok: bol = false;
+    var _cs: vec[u8] = libcode::base58::decode_check("111") || on(e) {
+        chk_short_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidLength);
+        [cln]empty
+    };
+    bad = bad + expect_true("b58check empty and <4B -> InvalidLength", chk_empty_ok and chk_short_ok);
+
+    // Zero-alloc encode_into and decode_into happy path & rollback
     var[mut] enc_buf: vec[u8] = { 91 };
     libcode::base58::encode_into([mut, bor]enc_buf, [bor]v_libself, libcode::Base58Alphabet::Bitcoin);
     enc_buf.push(93);
     bad = bad + expect_true("b58 encode_into", .str_from_bytes(enc_buf) == "[11W7LcU3Q]");
+
+    var[mut] dec_ok_buf: vec[u8] = {};
+    var ok_src: vec[u8] = .str_bytes("11W7LcU3Q");
+    var ok_wrote: int = libcode::base58::decode_into([mut, bor]dec_ok_buf, [bor]ok_src, libcode::Base58Alphabet::Bitcoin) || -1;
+    bad = bad + expect_true("b58 decode_into happy path", ok_wrote == 8 and bytes_eq([bor]v_libself, [bor]dec_ok_buf));
 
     var[mut] rb_buf: vec[u8] = { 222, 173 };
     var bad_src: vec[u8] = .str_bytes("11W70cU3Q");

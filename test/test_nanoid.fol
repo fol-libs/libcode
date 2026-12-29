@@ -58,6 +58,24 @@ pro[] run_nanoid_tests(): int = {
     };
     bad = bad + expect_true("nanoid rejects len<=0, dup alpha, 1-char alpha", e_len_ok and e_dup_ok and e_one_ok);
 
+    var[mut] e_empty_ok: bol = false;
+    var _e_emp: str = libcode::nanoid::generate_custom(5, "") || on(e) {
+        e_empty_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidAlphabet);
+        ""
+    };
+    var[mut] big_alpha_bytes: vec[u8] = {};
+    var[mut] bai: int = 0;
+    loop (bai < 256) {
+        big_alpha_bytes.push(65);
+        bai = bai + 1;
+    };
+    var[mut] e_big_ok: bol = false;
+    var _e_big: str = libcode::nanoid::generate_custom(5, .str_from_bytes(big_alpha_bytes)) || on(e) {
+        e_big_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidAlphabet);
+        ""
+    };
+    bad = bad + expect_true("nanoid rejects empty and >255-byte alphabets", e_empty_ok and e_big_ok);
+
     var[mut] e_utf8_1: bol = false;
     var _e4: str = libcode::nanoid::generate_custom(5, "aébc") || on(e) {
         e_utf8_1 = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidAlphabet)

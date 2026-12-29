@@ -101,6 +101,7 @@ pro[] run_bech32_tests(): int = {
     bad = bad + test_bech32_invalid("bech32 invalid data char b", "x1b4n0q5v", libcode::CodeErrorKind::InvalidByte);
     bad = bad + test_bech32_invalid("bech32 checksum < 6", "li1dgmt3", libcode::CodeErrorKind::InvalidLength);
     bad = bad + test_bech32_invalid("bech32 mixed case", "a12UEL5l", libcode::CodeErrorKind::NonCanonical);
+    bad = bad + test_bech32_invalid("bech32 cross-part mixed case A12uel5l", "A12uel5l", libcode::CodeErrorKind::NonCanonical);
     bad = bad + test_bech32_invalid("bech32 single-char flip", "a12uel5m", libcode::CodeErrorKind::InvalidChecksum);
 
     // 5<->8-bit convert_bits and encode_bytes / decode_bytes
@@ -164,6 +165,41 @@ pro[] run_bech32_tests(): int = {
     bad = bad + expect_true(
         "bech32 encode_bytes_limit enforces max_len",
         check(libcode::bech32::encode_bytes_limit("lnbc", [bor]raw64, libcode::Bech32Variant::Bech32m, 90)),
+    );
+
+    // Bad bit widths (0 and 9 -> InvalidLength), data5 >= 32 in encode & convert_bits (-> InvalidByte), encode_limit/decode_limit >90
+    var[mut] bw0_ok: bol = false;
+    var _bw0: vec[u8] = libcode::bech32::convert_bits([bor]raw_payload, 0, 5, true) || on(e) {
+        bw0_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidLength);
+        [cln]empty
+    };
+    var[mut] bw9_ok: bol = false;
+    var _bw9: vec[u8] = libcode::bech32::convert_bits([bor]raw_payload, 8, 9, true) || on(e) {
+        bw9_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidLength);
+        [cln]empty
+    };
+    bad = bad + expect_true("bech32 convert_bits bad widths 0 and 9 -> InvalidLength", bw0_ok and bw9_ok);
+
+    var bad_d5: vec[u8] = { 0, 32, 1 };
+    var[mut] enc_d5_ok: bol = false;
+    var _ed5: str = libcode::bech32::encode("bc", [bor]bad_d5, libcode::Bech32Variant::Bech32m) || on(e) {
+        enc_d5_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte) and e.offset == 1;
+        ""
+    };
+    var[mut] cb_d5_ok: bol = false;
+    var _cd5: vec[u8] = libcode::bech32::convert_bits([bor]bad_d5, 5, 8, false) || on(e) {
+        cb_d5_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte) and e.offset == 1;
+        [cln]empty
+    };
+    bad = bad + expect_true("bech32 data5 >= 32 rejected in encode & convert_bits", enc_d5_ok and cb_d5_ok);
+
+    var enc_lim5: str = libcode::bech32::encode_limit("lnbc", [bor]d5_64, libcode::Bech32Variant::Bech32m, 200) || "";
+    var dec_lim5: libcode::Bech32Decoded = libcode::bech32::decode_limit(enc_lim5, 200) || on(_e) {
+        return bad + expect_true("bech32 encode_limit/decode_limit >90", false);
+    };
+    bad = bad + expect_true(
+        "bech32 encode_limit/decode_limit >90 roundtrip",
+        .len(enc_lim5) > 90 and dec_lim5.hrp == "lnbc" and bytes_eq([bor]d5_64, [bor]dec_lim5.data),
     );
 
     return bad;

@@ -74,5 +74,23 @@ pro[] run_multibase_tests(): int = {
     };
     bad = bad + expect_true("mb decode_with_expected mismatch", mis_ok);
 
+    // Empty payloads "z", "f", "m" decode to 0 bytes; shifted +1 error offset on "z0"
+    var dec_z: libcode::MultibaseDecoded = libcode::multibase::decode("z") || mb_fallback;
+    var dec_f: libcode::MultibaseDecoded = libcode::multibase::decode("f") || mb_fallback;
+    var dec_m: libcode::MultibaseDecoded = libcode::multibase::decode("m") || mb_fallback;
+    bad = bad + expect_true("mb empty payloads z/f/m decode to 0 bytes",
+        dec_z.prefix == 122 and .len(dec_z.bytes) == 0
+        and dec_f.prefix == 102 and .len(dec_f.bytes) == 0
+        and dec_m.prefix == 109 and .len(dec_m.bytes) == 0);
+
+    var[mut] shift_ok: bol = false;
+    var _sh: libcode::MultibaseDecoded = libcode::multibase::decode("z0") || on(e) {
+        shift_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte)
+        and e.offset == 1
+        and e.byte_val == 48;
+        mb_fallback
+    };
+    bad = bad + expect_true("mb shifted +1 error offset on z0", shift_ok);
+
     return bad;
 };

@@ -83,8 +83,38 @@ pro[] run_base64_tests(): int = {
     bad = bad + test_b64_err("b64 pad rejected in PadMode::None", "Zg==", [bor]cfg_np, libcode::CodeErrorKind::InvalidPadding, 2);
     bad = bad + test_b64_err("b64 misplaced mid-stream pad", "Zg==Zg==", [bor]cfg_std, libcode::CodeErrorKind::InvalidPadding, 2);
     bad = bad + test_b64_err("b64 invalid char offset", "Zm9v!mFy", [bor]cfg_std, libcode::CodeErrorKind::InvalidByte, 4);
+    bad = bad + test_b64_err("b64 ws rejected when ignore_whitespace=false", "Zm9v\nYmFy", [bor]cfg_std, libcode::CodeErrorKind::InvalidByte, 4);
     bad = bad + expect_true("b64 validate true/false",
         libcode::base64::validate("Zm9vYmFy", [bor]cfg_std) and not libcode::base64::validate("Zh==", [bor]cfg_std));
+
+    // PadMode::Indifferent accepts padded & unpadded, rejects partial pad "Zg="
+    var cfg_indiff: libcode::Base64Config = {
+        url_safe = false,
+        encode_pad = true,
+        pad_mode = libcode::PadMode::Indifferent,
+        canonical_bits = true,
+        ignore_whitespace = false,
+        line_wrap = 0,
+    };
+    bad = bad + expect_true("b64 indifferent padded & unpadded",
+        .str_from_bytes(libcode::base64::decode_with("Zg==", [bor]cfg_indiff) || [cln]empty) == "f"
+        and .str_from_bytes(libcode::base64::decode_with("Zg", [bor]cfg_indiff) || [cln]empty) == "f");
+    bad = bad + test_b64_err("b64 indifferent rejects partial Zg=", "Zg=", [bor]cfg_indiff, libcode::CodeErrorKind::InvalidPadding, 2);
+
+    // decode_bytes_with and encode_into / decode_into happy paths (empty + multi-block)
+    var raw_multi: vec[u8] = .str_bytes("foobarfoobar");
+    var[mut] e_empty: vec[u8] = {};
+    libcode::base64::encode_into([mut, bor]e_empty, [bor]empty, [bor]cfg_std);
+    var[mut] d_empty: vec[u8] = {};
+    var w_empty: int = libcode::base64::decode_into([mut, bor]d_empty, [bor]e_empty, [bor]cfg_std) || -1;
+    var[mut] e_multi: vec[u8] = {};
+    libcode::base64::encode_into([mut, bor]e_multi, [bor]raw_multi, [bor]cfg_std);
+    var[mut] d_multi: vec[u8] = {};
+    var w_multi: int = libcode::base64::decode_into([mut, bor]d_multi, [bor]e_multi, [bor]cfg_std) || -1;
+    var dbw: vec[u8] = libcode::base64::decode_bytes_with([bor]e_multi, [bor]cfg_std) || [cln]empty;
+    bad = bad + expect_true("b64 encode_into/decode_into/decode_bytes_with happy paths",
+        w_empty == 0 and .len(e_empty) == 0 and .len(d_empty) == 0
+        and w_multi == 12 and bytes_eq([bor]raw_multi, [bor]d_multi) and bytes_eq([bor]raw_multi, [bor]dbw));
 
     // Transactional rollback on decode_into error
     var[mut] rb_out: vec[u8] = { 222, 173 };

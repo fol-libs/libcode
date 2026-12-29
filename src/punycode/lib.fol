@@ -15,8 +15,7 @@ con PC_INIT_N: int = 128;
 con PC_MAX_CP: int = 0x10FFFF;
 con PC_MAX_INT: int = 2147483647;
 
-fun utf8_decode_cps(s: str): vec[int] / CodeError = {
-    var raw: vec[u8] = .str_bytes(s);
+fun utf8_decode_bytes(raw[bor]: vec[u8]): vec[int] / CodeError = {
     var n: int = .len(raw);
     var[mut] out: vec[int] = {};
     out.reserve(n);
@@ -147,8 +146,8 @@ fun threshold(k: int, bias: int): int = {
     return k - bias;
 };
 
-fun[exp] encode(unicode_label: str): str / CodeError = {
-    var cps: vec[int] = utf8_decode_cps(unicode_label) || report;
+fun[exp] encode_bytes(raw[bor]: vec[u8]): str / CodeError = {
+    var cps: vec[int] = utf8_decode_bytes(raw) || report;
     var total: int = .len(cps);
     var[mut] out: vec[u8] = {};
     out.reserve(total * 2);
@@ -215,6 +214,11 @@ fun[exp] encode(unicode_label: str): str / CodeError = {
         n = n + 1;
     };
     return .str_from_bytes(out);
+};
+
+fun[exp] encode(unicode_label: str): str / CodeError = {
+    var raw: vec[u8] = .str_bytes(unicode_label);
+    return encode_bytes([bor]raw) || report;
 };
 
 fun[exp] decode(punycode_label: str): str / CodeError = {

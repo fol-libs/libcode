@@ -6,11 +6,11 @@ Implements both original Bech32 (`Bech32Variant::Bech32`, checksum constant `1`)
 
 - **Strict validation:** HRP length `1..83` with bytes in ASCII `[33..126]` (`InvalidHrp`), separator at the last `'1'`, checksum at least 6 characters (`InvalidLength`), no mixed case anywhere (`NonCanonical`), excluded characters `1`/`b`/`i`/`o` rejected in data (`InvalidByte`), and HRP normalized to lowercase in `Bech32Decoded.hrp`.
 - **Bit-group conversion:** `convert_bits([bor]src, from_bits, to_bits, pad)` converts arbitrary 1..8-bit groups. In unpadded decoding (`5 -> 8`, `pad = false`), excess padding groups (`bits >= from_bits`) or non-zero leftover bits are rejected with `CodeErrorKind::NonCanonical`.
-- **Byte convenience helpers:** `encode_bytes(hrp, [bor]raw8, variant)` and `decode_bytes(text)` compose `convert_bits` with `encode`/`decode`.
+- **Byte convenience helpers:** `encode_bytes(hrp, [bor]raw8, variant)` and `decode_bytes(text)` compose `convert_bits` with `encode`/`decode` under `STANDARD_MAX_LEN = 90`. For longer raw-byte payloads (such as Lightning BOLT-11 invoices or Age/Nostr keys), use `encode_bytes_limit(hrp, [bor]raw8, variant, max_len)` and `decode_bytes_limit(text, max_len)`.
 
 ## `libcode::punycode` (RFC 3492 Bootstring & IDNA Labels)
 
-Pure-FOL RFC 3492 Bootstring implementation (`BASE=36, TMIN=1, TMAX=26, SKEW=38, DAMP=700, INITIAL_BIAS=72, INITIAL_N=128`) backed by a strict UTF-8 scalar codec that rejects overlong UTF-8 sequences, invalid continuation bytes, UTF-16 surrogates (`0xD800..0xDFFF`), and scalars above `0x10FFFF`.
+Pure-FOL RFC 3492 Bootstring implementation (`BASE=36, TMIN=1, TMAX=26, SKEW=38, DAMP=700, INITIAL_BIAS=72, INITIAL_N=128`) backed by a strict UTF-8 scalar codec (`encode` / `encode_bytes`) that rejects overlong UTF-8 sequences, invalid continuation bytes, UTF-16 surrogates (`0xD800..0xDFFF`), and scalars above `0x10FFFF`.
 
 ```fol
 var p: str = libcode::punycode::encode("bücher") || "";          // "bcher-kva"
@@ -26,7 +26,7 @@ var b: str = libcode::punycode::decode_domain(d) || "";          // "münchen.de
 
 ## `libcode::percent` (RFC 3986 & WHATWG Percent-Encoding)
 
-Always emits canonical uppercase `%XX` escapes and offers seven predefined encode sets:
+Always emits canonical uppercase `%XX` escapes and offers eight predefined encode sets plus caller-defined 256-byte safe tables:
 
 | `PercentSet` | Unencoded Characters | Notes |
 |---|---|---|
@@ -37,6 +37,11 @@ Always emits canonical uppercase `%XX` escapes and offers seven predefined encod
 | `Form` | `A-Za-z0-9-._*` | Encodes space `0x20` as `'+'` (`application/x-www-form-urlencoded`) |
 | `UserInfo` | `Unreserved` + sub-delims + `:` | RFC 3986 userinfo |
 | `Component` | `A-Za-z0-9-_.!~*'()` | WHATWG `encodeURIComponent` compatible |
+| `Fragment` | `Unreserved` + sub-delims + `:@/?` | RFC 3986 §3.5 fragment characters |
+
+### Custom Safe-Byte Tables
+
+Build a custom 256-entry table starting from any preset via `safe_table_for(set)` and encode with `encode_custom(text, [bor]safe)`, `encode_custom_bytes([bor]data, [bor]safe)`, or zero-alloc `encode_custom_into([mut, bor]out, [bor]data, [bor]safe)`.
 
 ### Strict vs Lossy Decoding
 

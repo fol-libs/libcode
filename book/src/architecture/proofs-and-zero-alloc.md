@@ -16,9 +16,9 @@ Every streaming binary-to-text codec provides two tiers:
 
 Every `decode_into` procedure enforces **transactional rollback**: before writing any decoded bytes it saves `saved_len = .len(out)`. On any decode, padding, canonicality, or overflow error, `rollback_vec(out, saved_len)` restores `out` to its exact pre-call contents before reporting `CodeError`.
 
-## 256-Byte Reverse Lookup Tables
+## Static 256-Byte Reverse Lookup Tables
 
-`hex`, `base64`, `base32`, `base58`, `base85`, `bech32`, and `ulid` use fixed `arr[u8, 256]` reverse tables indexed by `.widen(byte)` with uniform sentinels:
+`hex`, `base64`, `base32`, `base58`, `base85`, `bech32`, and `ulid` encode via static `con` strings (`.str_byte`) and decode via static literal `arr[u8, 256]` reverse tables indexed by `.widen(byte)` — with zero per-call heap allocation or 256-iteration table-construction loops — using uniform sentinels:
 
 - `0..N-1`: decoded symbol value
 - `255` (`0xFF`): invalid byte
@@ -27,13 +27,13 @@ Every `decode_into` procedure enforces **transactional rollback**: before writin
 
 ## Kernel-Verified `thm[exp]` Proofs
 
-`libcode` ships **21 machine-checked theorems** verified by the Lean 4 kernel during `oslo make check` (zero `admit;`, zero `thm[axm]`), erased completely before codegen:
+`libcode` ships **25 machine-checked theorems** verified by the Lean 4 kernel during `oslo make check` (zero `admit;`, zero `thm[axm]`), erased completely before codegen:
 
 | Module | Theorems | Property Verified |
 |---|---|---|
 | `hex` | `encoded_len_exact`, `encode_nibble_lower_ascii`, `encode_nibble_upper_ascii`, `byte_in_lut_bounds` | `encoded_len(n) == 2 * n >= 0`; output nibbles strictly printable ASCII hex; every `u8` widens inside `[0..255]` |
-| `base64` | `encoded_len_padded_nonneg_and_mod4`, `encoded_len_unpadded_nonneg` | Padded encoded length is non-negative and always a multiple of 4; unpadded length is non-negative |
-| `base32` | `encoded_len_padded_nonneg_and_mod8`, `encoded_len_unpadded_nonneg` | Padded encoded length is non-negative and always a multiple of 8; unpadded length is non-negative |
+| `base64` | `encoded_len_padded_nonneg_and_mod4`, `encoded_len_unpadded_nonneg`, `encoded_len_unpadded_mod4_ne1`, `encoded_len_unpadded_le_padded` | Padded length is `>= 0` and multiple of 4; unpadded length is `>= 0`, never `1 (mod 4)`, and `<=` padded length |
+| `base32` | `encoded_len_padded_nonneg_and_mod8`, `encoded_len_unpadded_nonneg`, `encoded_len_unpadded_valid_rem`, `encoded_len_unpadded_le_padded` | Padded length is `>= 0` and multiple of 8; unpadded length is `>= 0`, never `{1, 3, 6} (mod 8)`, and `<=` padded length |
 | `base85` | `z85_encoded_len_mult5` | For any non-negative multiple of 4, Z85 output length is non-negative and a multiple of 5 |
 | `varint` (ZigZag) | `zigzag_i32_roundtrip`, `zigzag_i32_parity_nonneg`, `zigzag_i32_parity_neg`, `zigzag_i64_roundtrip`, `zigzag_i64_parity_nonneg`, `zigzag_i64_parity_neg` | Exact round-trip bijectivity across full `i32` and `i64` ranges (including `MIN`/`MAX`) and sign-to-parity mapping |
 | `varint` (QUIC) | `quic_encoded_len_valid`, `quic_encoded_len_overflow`, `quic_encoded_len_thresholds`, `quic_peek_len_valid` | `v <= 2^62 - 1` maps strictly to `{1, 2, 4, 8}`, `> 2^62 - 1` maps to `0`, all 8 exact threshold edges match RFC 9000, and every `first_byte` peeks `{1, 2, 4, 8}` |

@@ -185,5 +185,62 @@ pro[] run_varint_tests(): int = {
         and check(libcode::varint::quic_decode_at([bor]qt2, 0))
         and check(libcode::varint::quic_decode_at([bor]qt3, 0)));
 
+    // 4-byte & 8-byte overlong QUIC canonical rejection
+    var q_nc4: vec[u8] = { 0x80, 0x00, 0x00, 0x25 };
+    var q_nc8: vec[u8] = { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x25 };
+    var[mut] q4_nc_ok: bol = false;
+    var _q4: libcode::VarintResult = libcode::varint::quic_decode_canonical_at([bor]q_nc4, 0) || on(e) {
+        q4_nc_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        vr_zero
+    };
+    var[mut] q8_nc_ok: bol = false;
+    var _q8: libcode::VarintResult = libcode::varint::quic_decode_canonical_at([bor]q_nc8, 0) || on(e) {
+        q8_nc_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        vr_zero
+    };
+    bad = bad + expect_true("quic canonical rejects 4-byte & 8-byte overlong", q4_nc_ok and q8_nc_ok);
+
+    // 10-byte overlong ULEB128 & SLEB128 canonical rejection
+    var u10_nc: vec[u8] = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00 };
+    var s10_nc_neg: vec[u8] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F };
+    var[mut] u10_ok: bol = false;
+    var _u10: libcode::VarintResult = libcode::varint::uleb128_decode_canonical_at([bor]u10_nc, 0) || on(e) {
+        u10_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        vr_zero
+    };
+    var[mut] s10_pos_ok: bol = false;
+    var _s10p: libcode::SignedVarintResult = libcode::varint::sleb128_decode_canonical_at([bor]u10_nc, 0) || on(e) {
+        s10_pos_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        sr_zero
+    };
+    var[mut] s10_neg_ok: bol = false;
+    var _s10n: libcode::SignedVarintResult = libcode::varint::sleb128_decode_canonical_at([bor]s10_nc_neg, 0) || on(e) {
+        s10_neg_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        sr_zero
+    };
+    bad = bad + expect_true("leb128 canonical rejects 10-byte overlong ULEB/SLEB", u10_ok and s10_pos_ok and s10_neg_ok);
+
+    // Sequential multi-varint stream with offset > 0 + empty buffer & negative offset EOF
+    var[mut] stream: vec[u8] = {};
+    var w_u: int = libcode::varint::uleb128_encode_into([mut, bor]stream, 624485);
+    var w_s: int = libcode::varint::sleb128_encode_into([mut, bor]stream, -123456);
+    var w_q: int = libcode::varint::quic_encode_into([mut, bor]stream, 15293) || 0;
+    var r_u: libcode::VarintResult = libcode::varint::uleb128_decode_canonical_at([bor]stream, 0) || vr_zero;
+    var r_s: libcode::SignedVarintResult = libcode::varint::sleb128_decode_canonical_at([bor]stream, w_u) || sr_zero;
+    var r_q: libcode::VarintResult = libcode::varint::quic_decode_canonical_at([bor]stream, w_u + w_s) || vr_zero;
+    bad = bad + expect_true("varint offset > 0 sequential ULEB/SLEB/QUIC stream",
+        r_u.value == 624485 and r_u.consumed == w_u
+        and r_s.value == -123456 and r_s.consumed == w_s
+        and r_q.value == 15293 and r_q.consumed == w_q);
+
+    var empty_buf: vec[u8] = {};
+    bad = bad + expect_true("varint empty buffer & negative offset -> UnexpectedEof",
+        check(libcode::varint::uleb128_decode_at([bor]empty_buf, 0))
+        and check(libcode::varint::uleb128_decode_at([bor]stream, -1))
+        and check(libcode::varint::sleb128_decode_at([bor]empty_buf, 0))
+        and check(libcode::varint::sleb128_decode_at([bor]stream, -1))
+        and check(libcode::varint::quic_decode_at([bor]empty_buf, 0))
+        and check(libcode::varint::quic_decode_at([bor]stream, -1)));
+
     return bad;
 };

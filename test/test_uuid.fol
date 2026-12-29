@@ -157,5 +157,50 @@ pro[] run_uuid_tests(): int = {
     };
     bad = bad + expect_true("uuid v7 monotonic seq rollover at max 48-bit ms -> ClockOverflow", m_ok and clk_ovf_ok);
 
+    // from_bytes, from_slice (16B valid vs 15B/17B InvalidLength), v4_from_bytes, v5 raw bytes, live v7_monotonic
+    var raw16: arr[u8, 16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+    var u_fb: libcode::Uuid = libcode::uuid::from_bytes(raw16);
+    var v16: vec[u8] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+    var v15: vec[u8] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    var v17: vec[u8] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 };
+    var u_fs: libcode::Uuid = libcode::uuid::from_slice([bor]v16) || u_nil;
+    bad = bad + expect_true("uuid from_bytes & from_slice 16B/15B/17B",
+        libcode::uuid::eq([bor]u_fb, [bor]u_fs)
+        and check(libcode::uuid::from_slice([bor]v15))
+        and check(libcode::uuid::from_slice([bor]v17)));
+
+    var u4_det: libcode::Uuid = libcode::uuid::v4_from_bytes(raw16);
+    var name_raw: vec[u8] = .str_bytes("www.example.com");
+    var u5_raw: libcode::Uuid = libcode::uuid::v5(ns_dns, [bor]name_raw);
+    bad = bad + expect_true("uuid v4_from_bytes & v5 raw bytes",
+        libcode::uuid::version([bor]u4_det) == 4 and libcode::uuid::variant([bor]u4_det) == 2
+        and libcode::uuid::eq([bor]u5_raw, [bor]u5));
+
+    // All 4 variant classes (0=NCS, 2=RFC9562, 6=MS, 7=Future)
+    var b_v0: arr[u8, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0, 0, 0, 0, 0, 0, 0 };
+    var b_v2: arr[u8, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0 };
+    var b_v6: arr[u8, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0 };
+    var b_v7: arr[u8, 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0xE0, 0, 0, 0, 0, 0, 0, 0 };
+    var uv0: libcode::Uuid = libcode::uuid::from_bytes(b_v0);
+    var uv2: libcode::Uuid = libcode::uuid::from_bytes(b_v2);
+    var uv6: libcode::Uuid = libcode::uuid::from_bytes(b_v6);
+    var uv7: libcode::Uuid = libcode::uuid::from_bytes(b_v7);
+    bad = bad + expect_true("uuid variant returns 0, 2, 6, 7",
+        libcode::uuid::variant([bor]uv0) == 0
+        and libcode::uuid::variant([bor]uv2) == 2
+        and libcode::uuid::variant([bor]uv6) == 6
+        and libcode::uuid::variant([bor]uv7) == 7);
+
+    // Clock regression stays strictly monotonic + live v7_monotonic smoke
+    var[mut] clk_reg: libcode::UuidV7Clock = libcode::uuid::v7_clock_new();
+    var r_a: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk_reg, 2000, r7_seed) || u_nil;
+    var r_b: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk_reg, 1000, r7_seed) || u_nil;
+    var[mut] clk_live: libcode::UuidV7Clock = libcode::uuid::v7_clock_new();
+    var l_a: libcode::Uuid = libcode::uuid::v7_monotonic([mut, bor]clk_live) || u_nil;
+    var l_b: libcode::Uuid = libcode::uuid::v7_monotonic([mut, bor]clk_live) || u_nil;
+    bad = bad + expect_true("uuid v7 clock regression & live v7_monotonic",
+        libcode::uuid::cmp([bor]r_a, [bor]r_b) < 0
+        and libcode::uuid::cmp([bor]l_a, [bor]l_b) < 0);
+
     return bad;
 };
