@@ -1,0 +1,106 @@
+// Phase 6 tests: RFC 9562 UUID (Nil/Max/Namespaces, v4, v5, v7, monotonic stress, parse/format).
+
+pro[] run_uuid_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Nil, Max, and standard namespaces
+    var u_nil: libcode::Uuid = libcode::uuid::nil();
+    var u_max: libcode::Uuid = libcode::uuid::max();
+    bad = bad + expect_true("uuid nil", libcode::uuid::to_hyphenated([bor]u_nil) == "00000000-0000-0000-0000-000000000000");
+    bad = bad + expect_true("uuid max", libcode::uuid::to_hyphenated([bor]u_max) == "ffffffff-ffff-ffff-ffff-ffffffffffff");
+    var ns_dns: libcode::Uuid = libcode::uuid::ns_dns();
+    var ns_url: libcode::Uuid = libcode::uuid::ns_url();
+    var ns_oid: libcode::Uuid = libcode::uuid::ns_oid();
+    var ns_x500: libcode::Uuid = libcode::uuid::ns_x500();
+    bad = bad + expect_true("uuid ns_dns", libcode::uuid::to_hyphenated([bor]ns_dns) == "6ba7b810-9dad-11d1-80b4-00c04fd430c8");
+    bad = bad + expect_true("uuid ns_url", libcode::uuid::to_hyphenated([bor]ns_url) == "6ba7b811-9dad-11d1-80b4-00c04fd430c8");
+    bad = bad + expect_true("uuid ns_oid", libcode::uuid::to_hyphenated([bor]ns_oid) == "6ba7b812-9dad-11d1-80b4-00c04fd430c8");
+    bad = bad + expect_true("uuid ns_x500", libcode::uuid::to_hyphenated([bor]ns_x500) == "6ba7b814-9dad-11d1-80b4-00c04fd430c8");
+
+    // RFC 9562 Appendix A.4 UUID v5 (SHA-1)
+    var u5: libcode::Uuid = libcode::uuid::v5_str(ns_dns, "www.example.com");
+    bad = bad + expect_true(
+        "uuid v5 RFC 9562 A.4",
+        libcode::uuid::to_hyphenated([bor]u5) == "2ed6657d-e927-568b-95e1-2665a8aea6a2"
+        and libcode::uuid::version([bor]u5) == 5
+        and libcode::uuid::variant([bor]u5) == 2,
+    );
+    var[mut] u5_ts_none: bol = true;
+    var u5_ts: opt[u64] = libcode::uuid::timestamp_ms([bor]u5);
+    when(u5_ts) { on(_v) { u5_ts_none = false; } * {} };
+    bad = bad + expect_true("uuid v5 timestamp_ms is nil", u5_ts_none);
+
+    // RFC 9562 Appendix A.6 UUID v7
+    var r7: arr[u8, 10] = { 0x0c, 0xc3, 0x18, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f };
+    var u7: libcode::Uuid = libcode::uuid::v7_from_parts(0x017f22e279b0, r7);
+    bad = bad + expect_true(
+        "uuid v7 RFC 9562 A.6",
+        libcode::uuid::to_hyphenated([bor]u7) == "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
+        and libcode::uuid::version([bor]u7) == 7
+        and libcode::uuid::variant([bor]u7) == 2,
+    );
+    var[mut] u7_ts_val: u64 = 0;
+    var u7_ts: opt[u64] = libcode::uuid::timestamp_ms([bor]u7);
+    when(u7_ts) { on(v) { u7_ts_val = v; } * {} };
+    bad = bad + expect_true("uuid v7 timestamp_ms exact", u7_ts_val == 0x017f22e279b0);
+
+    // All 5 formatters and 4 parse formats
+    var s_hyph: str = libcode::uuid::to_hyphenated([bor]u7);
+    var s_up: str = libcode::uuid::to_hyphenated_upper([bor]u7);
+    var s_simp: str = libcode::uuid::to_simple([bor]u7);
+    var s_urn: str = libcode::uuid::to_urn([bor]u7);
+    var s_br: str = libcode::uuid::to_braced([bor]u7);
+    bad = bad + expect_true("uuid format upper/simple/urn/braced",
+        s_up == "017F22E2-79B0-7CC3-98C4-DC0C0C07398F"
+        and s_simp == "017f22e279b07cc398c4dc0c0c07398f"
+        and s_urn == "urn:uuid:017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
+        and s_br == "{017f22e2-79b0-7cc3-98c4-dc0c0c07398f}");
+
+    var p1: libcode::Uuid = libcode::uuid::parse(s_hyph) || u_nil;
+    var p2: libcode::Uuid = libcode::uuid::parse(s_up) || u_nil;
+    var p3: libcode::Uuid = libcode::uuid::parse(s_simp) || u_nil;
+    var p4: libcode::Uuid = libcode::uuid::parse("URN:UUID:017f22e2-79b0-7cc3-98c4-dc0c0c07398f") || u_nil;
+    var p5: libcode::Uuid = libcode::uuid::parse(s_br) || u_nil;
+    bad = bad + expect_true("uuid parse all 4 formats",
+        libcode::uuid::eq([bor]p1, [bor]u7)
+        and libcode::uuid::eq([bor]p2, [bor]u7)
+        and libcode::uuid::eq([bor]p3, [bor]u7)
+        and libcode::uuid::eq([bor]p4, [bor]u7)
+        and libcode::uuid::eq([bor]p5, [bor]u7));
+    bad = bad + expect_true("uuid parse rejects invalid len/char",
+        check(libcode::uuid::parse("not-a-uuid"))
+        and check(libcode::uuid::parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398g")));
+
+    // OS CSPRNG v4 and v7 smoke
+    var u4_a: libcode::Uuid = libcode::uuid::v4();
+    var u4_b: libcode::Uuid = libcode::uuid::v4();
+    bad = bad + expect_true("uuid v4 version/variant/unique",
+        libcode::uuid::version([bor]u4_a) == 4
+        and libcode::uuid::variant([bor]u4_a) == 2
+        and not libcode::uuid::eq([bor]u4_a, [bor]u4_b));
+
+    var u7_live: libcode::Uuid = libcode::uuid::v7();
+    bad = bad + expect_true("uuid v7 live version/variant",
+        libcode::uuid::version([bor]u7_live) == 7 and libcode::uuid::variant([bor]u7_live) == 2);
+
+    // Monotonic v7 stress: 10,000 IDs at identical unix_ms (crosses 4095 -> 0 rollover!)
+    var[mut] clk: libcode::UuidV7Clock = libcode::uuid::v7_clock_new();
+    var fixed_ms: u64 = 1700000000000;
+    var[mut] prev: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk, fixed_ms, r7);
+    var[mut] prev_s: str = libcode::uuid::to_hyphenated([bor]prev);
+    var[mut] mono_ok: bol = true;
+    var[mut] i: int = 1;
+    loop (i < 10000) {
+        var cur: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk, fixed_ms, r7);
+        var cur_s: str = libcode::uuid::to_hyphenated([bor]cur);
+        if (libcode::uuid::cmp([bor]prev, [bor]cur) >= 0 or not (prev_s < cur_s)) {
+            mono_ok = false;
+        };
+        prev = cur;
+        prev_s = cur_s;
+        i = i + 1;
+    };
+    bad = bad + expect_true("uuid v7 monotonic 10,000 same-ms IDs + seq rollover", mono_ok and clk.last_ms > fixed_ms);
+
+    return bad;
+};

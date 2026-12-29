@@ -12,5 +12,6 @@ use[exp] punycode: loc = {"punycode"};
 use[exp] percent: loc = {"percent"};
 use[exp] varint: loc = {"varint"};
 use[exp] multibase: loc = {"multibase"};
+use[exp] nanoid: loc = {"nanoid"};
 
 con[exp] VERSION: str = "0.1.0";

@@ -1,0 +1,111 @@
+// Phase 6 tests: NanoID default/custom alphabets, validation, seeded/bytes modes, and uniformity.
+
+fun all_in_alphabet(id: str, alpha: str): bol = {
+    var ib: vec[u8] = .str_bytes(id);
+    var ab: vec[u8] = .str_bytes(alpha);
+    var[mut] ok_lut: arr[bol, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        ok_lut[i] = false;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < .len(ab)) {
+        ok_lut[libcode::from_u8(ab[i])] = true;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < .len(ib)) {
+        if (not ok_lut[libcode::from_u8(ib[i])]) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
+pro[] run_nanoid_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // Default 21-char URL-safe CSPRNG generation
+    var id1: str = libcode::nanoid::generate();
+    var id2: str = libcode::nanoid::generate();
+    bad = bad + expect_true("nanoid default len 21 & URL-safe",
+        .len(id1) == 21
+        and all_in_alphabet(id1, libcode::nanoid::URL_SAFE_ALPHABET)
+        and id1 != id2);
+
+    var id_custom: str = libcode::nanoid::generate_custom(12, libcode::nanoid::NO_LOOKALIKES) || "";
+    bad = bad + expect_true("nanoid custom NO_LOOKALIKES len 12",
+        .len(id_custom) == 12 and all_in_alphabet(id_custom, libcode::nanoid::NO_LOOKALIKES));
+
+    var id_len8: str = libcode::nanoid::generate_len(8) || "";
+    bad = bad + expect_true("nanoid generate_len 8", .len(id_len8) == 8);
+
+    // Parameter validation errors
+    var[mut] e_len_ok: bol = false;
+    var _e1: str = libcode::nanoid::generate_len(0) || on(e) {
+        e_len_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidLength);
+        ""
+    };
+    var[mut] e_dup_ok: bol = false;
+    var _e2: str = libcode::nanoid::generate_custom(5, "abca") || on(e) {
+        e_dup_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidAlphabet) and e.offset == 3;
+        ""
+    };
+    var[mut] e_one_ok: bol = false;
+    var _e3: str = libcode::nanoid::generate_custom(5, "x") || on(e) {
+        e_one_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidAlphabet);
+        ""
+    };
+    bad = bad + expect_true("nanoid rejects len<=0, dup alpha, 1-char alpha", e_len_ok and e_dup_ok and e_one_ok);
+
+    // Deterministic seeded and explicit entropy bytes
+    var s_a: str = libcode::nanoid::generate_seeded(std::rand::seeded(777), 16, libcode::nanoid::ALPHANUMERIC) || "";
+    var s_b: str = libcode::nanoid::generate_seeded(std::rand::seeded(777), 16, libcode::nanoid::ALPHANUMERIC) || "";
+    bad = bad + expect_true("nanoid seeded reproducibility", .len(s_a) == 16 and s_a == s_b);
+
+    // Entropy [63, 0, 1, 2] with alphabet "abc" (len=3, mask=3): 63&3=3 (rejected!), 0->a, 1->b, 2->c
+    var ent: vec[u8] = { 63, 0, 1, 2 };
+    var from_b: str = libcode::nanoid::generate_from_bytes(3, "abc", [bor]ent) || "";
+    bad = bad + expect_true("nanoid generate_from_bytes rejection sampling", from_b == "abc");
+    bad = bad + expect_true("nanoid generate_from_bytes insufficient entropy -> EOF",
+        check(libcode::nanoid::generate_from_bytes(4, "abc", [bor]ent)));
+
+    // 20,000-draw uniformity test on non-power-of-two alphabet (len = 37)
+    var alpha37: str = "0123456789abcdefghijklmnopqrstuvwxyz_";
+    var big_id: str = libcode::nanoid::generate_seeded(std::rand::seeded(987654321), 20000, alpha37) || "";
+    var big_bytes: vec[u8] = .str_bytes(big_id);
+    var a37_bytes: vec[u8] = .str_bytes(alpha37);
+    var[mut] idx_lut: arr[int, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        idx_lut[i] = 0 - 1;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < 37) {
+        idx_lut[libcode::from_u8(a37_bytes[i])] = i;
+        i = i + 1;
+    };
+    var[mut] counts: arr[int, 37];
+    i = 0;
+    loop (i < 37) {
+        counts[i] = 0;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < .len(big_bytes)) {
+        var bucket: int = idx_lut[libcode::from_u8(big_bytes[i])];
+        if (bucket >= 0) { counts[bucket] = counts[bucket] + 1; };
+        i = i + 1;
+    };
+    // Expected mean = 20000/37 ~= 540.5, sigma ~= 23. All buckets comfortably inside [420..660].
+    var[mut] uniform_ok: bol = .len(big_bytes) == 20000;
+    i = 0;
+    loop (i < 37) {
+        if (counts[i] < 420 or counts[i] > 660) { uniform_ok = false; };
+        i = i + 1;
+    };
+    bad = bad + expect_true("nanoid 20,000-draw uniformity on len=37 alphabet", uniform_ok);
+
+    return bad;
+};

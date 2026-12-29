@@ -1,0 +1,86 @@
+// Phase 6 tests: ULID 26-char Crockford, overflow guard, monotonic clock, ClockOverflow, and UUID bridge.
+
+pro[] run_ulid_tests(): int = {
+    var[mut] bad: int = 0;
+
+    var u_nil: libcode::Ulid = libcode::ulid::nil();
+    var u_max: libcode::Ulid = libcode::ulid::max();
+    bad = bad + expect_true("ulid nil", libcode::ulid::to_str([bor]u_nil) == "00000000000000000000000000");
+    bad = bad + expect_true("ulid max", libcode::ulid::to_str([bor]u_max) == "7ZZZZZZZZZZZZZZZZZZZZZZZZZ");
+
+    // Known spec timestamp 1469918176385 ms -> prefix "01ARYZ6S41"
+    var r0: arr[u8, 10] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+    var u_spec: libcode::Ulid = libcode::ulid::from_parts(1469918176385, r0) || u_nil;
+    var s_spec: str = libcode::ulid::to_str([bor]u_spec);
+    bad = bad + expect_true("ulid spec timestamp prefix 01ARYZ6S41", std::strn::starts_with(s_spec, "01ARYZ6S41"));
+    bad = bad + expect_true("ulid timestamp_ms exact", libcode::ulid::timestamp_ms([bor]u_spec) == 1469918176385);
+    var p_spec: libcode::Ulid = libcode::ulid::parse(s_spec) || u_nil;
+    bad = bad + expect_true("ulid parse roundtrip", libcode::ulid::eq([bor]u_spec, [bor]p_spec));
+    var p_lower: libcode::Ulid = libcode::ulid::parse(std::strn::to_lower(s_spec)) || u_nil;
+    bad = bad + expect_true("ulid parse lowercase", libcode::ulid::eq([bor]u_spec, [bor]p_lower));
+
+    // format_into zero-alloc append
+    var[mut] fbuf: vec[u8] = { 91 };
+    libcode::ulid::format_into([mut, bor]fbuf, [bor]u_spec);
+    fbuf.push(93);
+    bad = bad + expect_true("ulid format_into", .str_from_bytes(fbuf) == ("[" + s_spec + "]"));
+
+    // 128-bit overflow rejection on parse ("8000...") and from_parts (2^48)
+    var[mut] parse_ovf_ok: bol = false;
+    var _ov1: libcode::Ulid = libcode::ulid::parse("80000000000000000000000000") || on(e) {
+        parse_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow) and e.offset == 0;
+        u_nil
+    };
+    bad = bad + expect_true("ulid parse 8000... -> Overflow at 0", parse_ovf_ok);
+
+    var[mut] parts_ovf_ok: bol = false;
+    var _ov2: libcode::Ulid = libcode::ulid::from_parts(281474976710656, r0) || on(e) {
+        parts_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow);
+        u_nil
+    };
+    bad = bad + expect_true("ulid from_parts 2^48 -> Overflow", parts_ovf_ok);
+    bad = bad + expect_true("ulid parse bad length", check(libcode::ulid::parse("01ARYZ6S41")));
+
+    // Lossless Uuid <-> Ulid bridge
+    var as_uuid: libcode::Uuid = libcode::ulid::to_uuid([bor]u_spec);
+    var back_ulid: libcode::Ulid = libcode::ulid::from_uuid([bor]as_uuid);
+    bad = bad + expect_true("ulid <-> uuid lossless bridge", libcode::ulid::eq([bor]u_spec, [bor]back_ulid));
+
+    // Monotonic 5,000 same-ms IDs + bytewise cmp == string sort
+    var[mut] clk: libcode::UlidClock = libcode::ulid::clock_new();
+    var fixed_ms: u64 = 1700000000000;
+    var[mut] prev: libcode::Ulid = libcode::ulid::new_monotonic_at([mut, bor]clk, fixed_ms, r0) || u_nil;
+    var[mut] prev_s: str = libcode::ulid::to_str([bor]prev);
+    var[mut] mono_ok: bol = true;
+    var[mut] i: int = 1;
+    loop (i < 5000) {
+        var cur: libcode::Ulid = libcode::ulid::new_monotonic_at([mut, bor]clk, fixed_ms, r0) || u_nil;
+        var cur_s: str = libcode::ulid::to_str([bor]cur);
+        if (libcode::ulid::cmp([bor]prev, [bor]cur) >= 0 or not (prev_s < cur_s)) {
+            mono_ok = false;
+        };
+        prev = cur;
+        prev_s = cur_s;
+        i = i + 1;
+    };
+    bad = bad + expect_true("ulid monotonic 5,000 same-ms IDs", mono_ok);
+
+    // 80-bit all-0xFF randomness rollover -> ClockOverflow
+    var all_ff: arr[u8, 10] = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+    var[mut] clk_ovf: libcode::UlidClock = libcode::ulid::clock_new();
+    var _first: libcode::Ulid = libcode::ulid::new_monotonic_at([mut, bor]clk_ovf, 1000, all_ff) || u_nil;
+    var[mut] clk_ovf_ok: bol = false;
+    var _second: libcode::Ulid = libcode::ulid::new_monotonic_at([mut, bor]clk_ovf, 1000, all_ff) || on(e) {
+        clk_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::ClockOverflow);
+        u_nil
+    };
+    bad = bad + expect_true("ulid 80-bit 0xFFx10 -> ClockOverflow", clk_ovf_ok);
+
+    // OS CSPRNG smoke
+    var live_a: libcode::Ulid = libcode::ulid::new();
+    var live_b: libcode::Ulid = libcode::ulid::new();
+    bad = bad + expect_true("ulid live CSPRNG",
+        .len(libcode::ulid::to_str([bor]live_a)) == 26 and not libcode::ulid::eq([bor]live_a, [bor]live_b));
+
+    return bad;
+};

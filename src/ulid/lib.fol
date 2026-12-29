@@ -1,0 +1,321 @@
+// ULID spec: 48-bit timestamp + 80-bit randomness, 26-char Crockford encoding, monotonic clock, and UUID bridge.
+
+use std: pkg = {"std"};
+
+con ULID_MAX_MS: u64 = 281474976710655;
+con ULID_ALPHA: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+fun ulid_enc_table(): arr[u8, 32] = {
+    var src: vec[u8] = .str_bytes(ULID_ALPHA);
+    var[mut] t: arr[u8, 32];
+    var[mut] i: int = 0;
+    loop (i < 32) {
+        t[i] = src[i];
+        i = i + 1;
+    };
+    return t;
+};
+
+fun ulid_dec_table(): arr[u8, 256] = {
+    var[mut] t: arr[u8, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        t[i] = 255;
+        i = i + 1;
+    };
+    var enc: arr[u8, 32] = ulid_enc_table();
+    i = 0;
+    loop (i < 32) {
+        var c: int = from_u8(enc[i]);
+        var val: u8 = .narrow(i) || 0;
+        t[c] = val;
+        if (c >= 65 and c <= 90) {
+            t[c + 32] = val;
+        };
+        i = i + 1;
+    };
+    t[79] = 0;
+    t[111] = 0;
+    t[73] = 1;
+    t[105] = 1;
+    t[76] = 1;
+    t[108] = 1;
+    return t;
+};
+
+fun u64_byte_be(v: u64, shift_bytes: int): u8 = {
+    var[mut] cur: u64 = v;
+    var[mut] k: int = 0;
+    loop (k < shift_bytes) {
+        cur = cur / 256;
+        k = k + 1;
+    };
+    var b_u64: u64 = cur % 256;
+    return .narrow(b_u64) || 0;
+};
+
+fun[exp] nil(): Ulid = {
+    return { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+};
+
+fun[exp] max(): Ulid = {
+    return {
+        bytes = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 },
+    };
+};
+
+fun[exp] from_bytes(b: arr[u8, 16]): Ulid = {
+    return { bytes = b };
+};
+
+fun[exp] from_parts(unix_ms: u64, rand10: arr[u8, 10]): Ulid / CodeError = {
+    if (unix_ms > ULID_MAX_MS) {
+        report err_new(CodeErrorKind::Overflow, 0, 0);
+    };
+    var[mut] b: arr[u8, 16];
+    b[0] = u64_byte_be(unix_ms, 5);
+    b[1] = u64_byte_be(unix_ms, 4);
+    b[2] = u64_byte_be(unix_ms, 3);
+    b[3] = u64_byte_be(unix_ms, 2);
+    b[4] = u64_byte_be(unix_ms, 1);
+    b[5] = u64_byte_be(unix_ms, 0);
+    var[mut] i: int = 0;
+    loop (i < 10) {
+        b[6 + i] = rand10[i];
+        i = i + 1;
+    };
+    return { bytes = b };
+};
+
+pro now_unix_ms_u64(): u64 = {
+    var ms: int = std::time::now_ms();
+    if (ms <= 0) { return 0; };
+    return .narrow(ms) || 0;
+};
+
+pro[exp] new(): Ulid = {
+    var ms: u64 = now_unix_ms_u64();
+    var rnd: vec[u8] = .random_bytes(10);
+    var[mut] r10: arr[u8, 10];
+    var[mut] i: int = 0;
+    loop (i < 10) {
+        r10[i] = rnd[i];
+        i = i + 1;
+    };
+    var fallback: Ulid = { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+    return from_parts(ms, r10) || fallback;
+};
+
+fun[exp] clock_new(): UlidClock = {
+    return { last_ms = 0, last_rand = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+};
+
+pro[exp] new_monotonic_at(
+    clk[mut, bor]: UlidClock,
+    unix_ms: u64,
+    rand10: arr[u8, 10],
+): Ulid / CodeError = {
+    if (unix_ms > ULID_MAX_MS) {
+        report err_new(CodeErrorKind::Overflow, 0, 0);
+    };
+    if (unix_ms > clk.last_ms) {
+        clk.last_ms = unix_ms;
+        clk.last_rand = rand10;
+    } else {
+        var[mut] r: arr[u8, 10] = clk.last_rand;
+        var[mut] carry: bol = true;
+        var[mut] i: int = 9;
+        loop (i >= 0 and carry) {
+            if (r[i] < 255) {
+                r[i] = r[i] + 1;
+                carry = false;
+            } else {
+                r[i] = 0;
+            };
+            i = i - 1;
+        };
+        if (carry) {
+            report err_new(CodeErrorKind::ClockOverflow, 0, 255);
+        };
+        clk.last_rand = r;
+    };
+    return from_parts(clk.last_ms, clk.last_rand) || report;
+};
+
+pro[exp] new_monotonic(clk[mut, bor]: UlidClock): Ulid / CodeError = {
+    var ms: u64 = now_unix_ms_u64();
+    var rnd: vec[u8] = .random_bytes(10);
+    var[mut] r10: arr[u8, 10];
+    var[mut] i: int = 0;
+    loop (i < 10) {
+        r10[i] = rnd[i];
+        i = i + 1;
+    };
+    return new_monotonic_at(clk, ms, r10) || report;
+};
+
+fun[exp] timestamp_ms(u[bor]: Ulid): u64 = {
+    var[mut] acc: u64 = 0;
+    var[mut] i: int = 0;
+    loop (i < 6) {
+        var b_u64: u64 = .widen(u.bytes[i]);
+        acc = (acc * 256) + b_u64;
+        i = i + 1;
+    };
+    return acc;
+};
+
+fun[exp] randomness(u[bor]: Ulid): arr[u8, 10] = {
+    var[mut] out: arr[u8, 10];
+    var[mut] i: int = 0;
+    loop (i < 10) {
+        out[i] = u.bytes[6 + i];
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] to_uuid(u[bor]: Ulid): Uuid = {
+    return { bytes = u.bytes };
+};
+
+fun[exp] from_uuid(u[bor]: Uuid): Ulid = {
+    return { bytes = u.bytes };
+};
+
+fun[exp] eq(a[bor]: Ulid, b[bor]: Ulid): bol = {
+    var[mut] i: int = 0;
+    loop (i < 16) {
+        if (a.bytes[i] != b.bytes[i]) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
+fun[exp] cmp(a[bor]: Ulid, b[bor]: Ulid): int = {
+    var[mut] i: int = 0;
+    loop (i < 16) {
+        if (a.bytes[i] < b.bytes[i]) { return 0 - 1; };
+        if (a.bytes[i] > b.bytes[i]) { return 1; };
+        i = i + 1;
+    };
+    return 0;
+};
+
+fun encode_ulid_chars(u[bor]: Ulid): arr[u8, 26] = {
+    var enc: arr[u8, 32] = ulid_enc_table();
+    var b0: int = from_u8(u.bytes[0]);
+    var b1: int = from_u8(u.bytes[1]);
+    var b2: int = from_u8(u.bytes[2]);
+    var b3: int = from_u8(u.bytes[3]);
+    var b4: int = from_u8(u.bytes[4]);
+    var b5: int = from_u8(u.bytes[5]);
+    var b6: int = from_u8(u.bytes[6]);
+    var b7: int = from_u8(u.bytes[7]);
+    var b8: int = from_u8(u.bytes[8]);
+    var b9: int = from_u8(u.bytes[9]);
+    var b10: int = from_u8(u.bytes[10]);
+    var b11: int = from_u8(u.bytes[11]);
+    var b12: int = from_u8(u.bytes[12]);
+    var b13: int = from_u8(u.bytes[13]);
+    var b14: int = from_u8(u.bytes[14]);
+    var b15: int = from_u8(u.bytes[15]);
+
+    var[mut] out: arr[u8, 26];
+    out[0] = enc[.bit_and(.shr(b0, 5), 7)];
+    out[1] = enc[.bit_and(b0, 31)];
+    out[2] = enc[.bit_and(.shr(b1, 3), 31)];
+    out[3] = enc[.bit_or(.shl(.bit_and(b1, 7), 2), .shr(b2, 6))];
+    out[4] = enc[.bit_and(.shr(b2, 1), 31)];
+    out[5] = enc[.bit_or(.shl(.bit_and(b2, 1), 4), .shr(b3, 4))];
+    out[6] = enc[.bit_or(.shl(.bit_and(b3, 15), 1), .shr(b4, 7))];
+    out[7] = enc[.bit_and(.shr(b4, 2), 31)];
+    out[8] = enc[.bit_or(.shl(.bit_and(b4, 3), 3), .shr(b5, 5))];
+    out[9] = enc[.bit_and(b5, 31)];
+
+    out[10] = enc[.bit_and(.shr(b6, 3), 31)];
+    out[11] = enc[.bit_or(.shl(.bit_and(b6, 7), 2), .shr(b7, 6))];
+    out[12] = enc[.bit_and(.shr(b7, 1), 31)];
+    out[13] = enc[.bit_or(.shl(.bit_and(b7, 1), 4), .shr(b8, 4))];
+    out[14] = enc[.bit_or(.shl(.bit_and(b8, 15), 1), .shr(b9, 7))];
+    out[15] = enc[.bit_and(.shr(b9, 2), 31)];
+    out[16] = enc[.bit_or(.shl(.bit_and(b9, 3), 3), .shr(b10, 5))];
+    out[17] = enc[.bit_and(b10, 31)];
+
+    out[18] = enc[.bit_and(.shr(b11, 3), 31)];
+    out[19] = enc[.bit_or(.shl(.bit_and(b11, 7), 2), .shr(b12, 6))];
+    out[20] = enc[.bit_and(.shr(b12, 1), 31)];
+    out[21] = enc[.bit_or(.shl(.bit_and(b12, 1), 4), .shr(b13, 4))];
+    out[22] = enc[.bit_or(.shl(.bit_and(b13, 15), 1), .shr(b14, 7))];
+    out[23] = enc[.bit_and(.shr(b14, 2), 31)];
+    out[24] = enc[.bit_or(.shl(.bit_and(b14, 3), 3), .shr(b15, 5))];
+    out[25] = enc[.bit_and(b15, 31)];
+    return out;
+};
+
+pro[exp] format_into(out[mut, bor]: vec[u8], u[bor]: Ulid): non = {
+    var chars: arr[u8, 26] = encode_ulid_chars(u);
+    out.reserve(.len(out) + 26);
+    var[mut] i: int = 0;
+    loop (i < 26) {
+        out.push(chars[i]);
+        i = i + 1;
+    };
+    return;
+};
+
+fun[exp] to_str(u[bor]: Ulid): str = {
+    var chars: arr[u8, 26] = encode_ulid_chars(u);
+    var[mut] out: vec[u8] = {};
+    out.reserve(26);
+    var[mut] i: int = 0;
+    loop (i < 26) {
+        out.push(chars[i]);
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] parse(text: str): Ulid / CodeError = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    if (n != 26) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var lut: arr[u8, 256] = ulid_dec_table();
+    var[mut] v: arr[int, 26];
+    var[mut] i: int = 0;
+    loop (i < 26) {
+        var b: u8 = raw[i];
+        var d: int = from_u8(lut[from_u8(b)]);
+        if (d >= 32) {
+            report err_new(CodeErrorKind::InvalidByte, i, b);
+        };
+        v[i] = d;
+        i = i + 1;
+    };
+    if (v[0] > 7) {
+        report err_new(CodeErrorKind::Overflow, 0, raw[0]);
+    };
+
+    var[mut] b: arr[u8, 16];
+    b[0] = to_u8(.shl(v[0], 5) + v[1]);
+    b[1] = to_u8(.shl(v[2], 3) + .shr(v[3], 2));
+    b[2] = to_u8(.shl(.bit_and(v[3], 3), 6) + .shl(v[4], 1) + .shr(v[5], 4));
+    b[3] = to_u8(.shl(.bit_and(v[5], 15), 4) + .shr(v[6], 1));
+    b[4] = to_u8(.shl(.bit_and(v[6], 1), 7) + .shl(v[7], 2) + .shr(v[8], 3));
+    b[5] = to_u8(.shl(.bit_and(v[8], 7), 5) + v[9]);
+
+    b[6] = to_u8(.shl(v[10], 3) + .shr(v[11], 2));
+    b[7] = to_u8(.shl(.bit_and(v[11], 3), 6) + .shl(v[12], 1) + .shr(v[13], 4));
+    b[8] = to_u8(.shl(.bit_and(v[13], 15), 4) + .shr(v[14], 1));
+    b[9] = to_u8(.shl(.bit_and(v[14], 1), 7) + .shl(v[15], 2) + .shr(v[16], 3));
+    b[10] = to_u8(.shl(.bit_and(v[16], 7), 5) + v[17]);
+
+    b[11] = to_u8(.shl(v[18], 3) + .shr(v[19], 2));
+    b[12] = to_u8(.shl(.bit_and(v[19], 3), 6) + .shl(v[20], 1) + .shr(v[21], 4));
+    b[13] = to_u8(.shl(.bit_and(v[21], 15), 4) + .shr(v[22], 1));
+    b[14] = to_u8(.shl(.bit_and(v[22], 1), 7) + .shl(v[23], 2) + .shr(v[24], 3));
+    b[15] = to_u8(.shl(.bit_and(v[24], 7), 5) + v[25]);
+    return { bytes = b };
+};

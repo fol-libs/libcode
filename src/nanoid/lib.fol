@@ -1,0 +1,123 @@
+// NanoID unbiased bitmask rejection-sampling identifier generator.
+
+use std: pkg = {"std"};
+
+con[exp] DEFAULT_LEN: int = 21;
+con[exp] URL_SAFE_ALPHABET: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz-";
+con[exp] ALPHANUMERIC: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+con[exp] LOWERCASE_ALPHANUMERIC: str = "0123456789abcdefghijklmnopqrstuvwxyz";
+con[exp] NO_LOOKALIKES: str = "346789ABCDEFGHJKLMNPQRTUVWXYabcdefghijkmnpqrtwxyz";
+
+fun validate_nanoid_params(len: int, alpha_bytes[bor]: vec[u8]): non / CodeError = {
+    if (len < 1) {
+        report err_new(CodeErrorKind::InvalidLength, 0, 0);
+    };
+    var alen: int = .len(alpha_bytes);
+    if (alen < 2 or alen > 255) {
+        report err_new(CodeErrorKind::InvalidAlphabet, alen, 0);
+    };
+    var[mut] seen: arr[bol, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        seen[i] = false;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < alen) {
+        var idx: int = from_u8(alpha_bytes[i]);
+        if (seen[idx]) {
+            report err_new(CodeErrorKind::InvalidAlphabet, i, alpha_bytes[i]);
+        };
+        seen[idx] = true;
+        i = i + 1;
+    };
+    return;
+};
+
+fun calc_mask(alen: int): int = {
+    var[mut] mask: int = 1;
+    loop (mask < alen - 1) {
+        mask = (mask * 2) + 1;
+    };
+    return mask;
+};
+
+fun calc_step(mask: int, len: int, alen: int): int = {
+    return ((16 * mask * len) / (10 * alen)) + 2;
+};
+
+pro[exp] generate_custom(len: int, alphabet: str): str / CodeError = {
+    var alpha: vec[u8] = .str_bytes(alphabet);
+    validate_nanoid_params(len, [bor]alpha) || report;
+    var alen: int = .len(alpha);
+    var mask: int = calc_mask(alen);
+    var step: int = calc_step(mask, len, alen);
+    var[mut] out: vec[u8] = {};
+    out.reserve(len);
+    loop (.len(out) < len) {
+        var batch: vec[u8] = .random_bytes(step);
+        var bn: int = .len(batch);
+        var[mut] i: int = 0;
+        loop (i < bn and .len(out) < len) {
+            var idx: int = .bit_and(from_u8(batch[i]), mask);
+            if (idx < alen) {
+                out.push(alpha[idx]);
+            };
+            i = i + 1;
+        };
+    };
+    return .str_from_bytes(out);
+};
+
+pro[exp] generate_len(len: int): str / CodeError = {
+    return generate_custom(len, URL_SAFE_ALPHABET) || report;
+};
+
+pro[exp] generate(): str = {
+    return generate_custom(DEFAULT_LEN, URL_SAFE_ALPHABET) || "";
+};
+
+fun[exp] generate_seeded(rng: std::rand::Rng, len: int, alphabet: str): str / CodeError = {
+    var alpha: vec[u8] = .str_bytes(alphabet);
+    validate_nanoid_params(len, [bor]alpha) || report;
+    var alen: int = .len(alpha);
+    var mask: int = calc_mask(alen);
+    var[mut] cur: std::rand::Rng = rng;
+    var[mut] out: vec[u8] = {};
+    out.reserve(len);
+    loop (.len(out) < len) {
+        var draw: std::rand::Draw = std::rand::next_range(cur, 0, 256);
+        cur = draw.rng;
+        var idx: int = .bit_and(draw.value, mask);
+        if (idx < alen) {
+            out.push(alpha[idx]);
+        };
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] generate_from_bytes(
+    len: int,
+    alphabet: str,
+    entropy[bor]: vec[u8],
+): str / CodeError = {
+    var alpha: vec[u8] = .str_bytes(alphabet);
+    validate_nanoid_params(len, [bor]alpha) || report;
+    var alen: int = .len(alpha);
+    var mask: int = calc_mask(alen);
+    var en: int = .len(entropy);
+    var[mut] out: vec[u8] = {};
+    out.reserve(len);
+    var[mut] i: int = 0;
+    loop (i < en and .len(out) < len) {
+        var idx: int = .bit_and(from_u8(entropy[i]), mask);
+        if (idx < alen) {
+            out.push(alpha[idx]);
+        };
+        i = i + 1;
+    };
+    if (.len(out) < len) {
+        report err_new(CodeErrorKind::UnexpectedEof, en, 0);
+    };
+    return .str_from_bytes(out);
+};

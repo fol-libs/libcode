@@ -23,6 +23,9 @@ pro[] main(): int = {
     bad = bad + run_punycode_tests();
     bad = bad + run_percent_tests();
     bad = bad + run_varint_tests();
+    bad = bad + run_uuid_tests();
+    bad = bad + run_ulid_tests();
+    bad = bad + run_nanoid_tests();
     std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
     return bad;
 };
