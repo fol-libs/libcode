@@ -1,0 +1,183 @@
+// Internal integer narrowing, buffer rollback, RFC 3174 SHA-1, and SHA-256 helpers.
+
+con MASK32_INT: int = 4294967295;
+
+fun[exp] to_u8(n: int): u8 = {
+    return .narrow(.bit_and(n, 255)) || 0;
+};
+
+fun[exp] from_u8(b: u8): int = {
+    return .widen(b);
+};
+
+fun[exp] to_u16(n: int): u16 = {
+    return .narrow(.bit_and(n, 65535)) || 0;
+};
+
+fun[exp] from_u16(v: u16): int = {
+    return .widen(v);
+};
+
+pro[exp] rollback_vec(out[mut, bor]: vec[u8], saved_len: int): non = {
+    loop (.len(out) > saved_len) {
+        var _dropped: opt[u8] = out.pop();
+    };
+    return;
+};
+
+fun[exp] bytes_eq(a[bor]: vec[u8], b[bor]: vec[u8]): bol = {
+    var na: int = .len(a);
+    if (na != .len(b)) { return false; };
+    var[mut] i: int = 0;
+    loop (i < na) {
+        if (a[i] != b[i]) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
+fun[exp] bytes_eq_ct(a[bor]: vec[u8], a_off: int, b[bor]: vec[u8], b_off: int, n: int): bol = {
+    if (n < 0 or a_off < 0 or b_off < 0) { return false; };
+    if (a_off + n > .len(a) or b_off + n > .len(b)) { return false; };
+    var[mut] diff: int = 0;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        diff = .bit_or(diff, .bit_xor(.widen(a[a_off + i]), .widen(b[b_off + i])));
+        i = i + 1;
+    };
+    return diff == 0;
+};
+
+fun sha1_rotl32(v: int, bits: int): int = {
+    var left: int = .bit_and(.shl(v, bits), MASK32_INT);
+    var right: int = .shr(.bit_and(v, MASK32_INT), 32 - bits);
+    return .bit_and(.bit_or(left, right), MASK32_INT);
+};
+
+// RFC 3174 SHA-1 digest producing a 20-byte array.
+fun[exp] sha1_bytes(data[bor]: vec[u8]): arr[u8, 20] = {
+    var n: int = .len(data);
+    var[mut] buf: vec[u8] = {};
+    buf.reserve(n + 72);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        buf.push(data[i]);
+        i = i + 1;
+    };
+    buf.push(128);
+    loop (.len(buf) % 64 != 56) {
+        buf.push(0);
+    };
+    var bit_len: int = n * 8;
+    var[mut] shift: int = 56;
+    loop (shift >= 0) {
+        buf.push(to_u8(.shr(bit_len, shift)));
+        shift = shift - 8;
+    };
+
+    var[mut] h0: int = 1732584193;
+    var[mut] h1: int = 4023233417;
+    var[mut] h2: int = 2562383102;
+    var[mut] h3: int = 271733878;
+    var[mut] h4: int = 3285377520;
+
+    var total: int = .len(buf);
+    var[mut] pos: int = 0;
+    loop (pos < total) {
+        var[mut] w: arr[int, 80];
+        var[mut] t: int = 0;
+        loop (t < 16) {
+            var p: int = pos + (t * 4);
+            var b0: int = from_u8(buf[p]);
+            var b1: int = from_u8(buf[p + 1]);
+            var b2: int = from_u8(buf[p + 2]);
+            var b3: int = from_u8(buf[p + 3]);
+            w[t] = .shl(b0, 24) + .shl(b1, 16) + .shl(b2, 8) + b3;
+            t = t + 1;
+        };
+        loop (t < 80) {
+            var x: int = .bit_xor(.bit_xor(w[t - 3], w[t - 8]), .bit_xor(w[t - 14], w[t - 16]));
+            w[t] = sha1_rotl32(x, 1);
+            t = t + 1;
+        };
+
+        var[mut] a: int = h0;
+        var[mut] b: int = h1;
+        var[mut] c: int = h2;
+        var[mut] d: int = h3;
+        var[mut] e: int = h4;
+
+        t = 0;
+        loop (t < 80) {
+            var[mut] f: int = 0;
+            var[mut] k: int = 0;
+            if (t < 20) {
+                f = .bit_or(.bit_and(b, c), .bit_and(.bit_xor(b, MASK32_INT), d));
+                k = 1518500249;
+            } else if (t < 40) {
+                f = .bit_xor(.bit_xor(b, c), d);
+                k = 1859775393;
+            } else if (t < 60) {
+                f = .bit_or(.bit_or(.bit_and(b, c), .bit_and(b, d)), .bit_and(c, d));
+                k = 2400959708;
+            } else {
+                f = .bit_xor(.bit_xor(b, c), d);
+                k = 3395469782;
+            };
+            var temp: int = .bit_and(sha1_rotl32(a, 5) + f + e + k + w[t], MASK32_INT);
+            e = d;
+            d = c;
+            c = sha1_rotl32(b, 30);
+            b = a;
+            a = temp;
+            t = t + 1;
+        };
+
+        h0 = .bit_and(h0 + a, MASK32_INT);
+        h1 = .bit_and(h1 + b, MASK32_INT);
+        h2 = .bit_and(h2 + c, MASK32_INT);
+        h3 = .bit_and(h3 + d, MASK32_INT);
+        h4 = .bit_and(h4 + e, MASK32_INT);
+        pos = pos + 64;
+    };
+
+    var[mut] out: arr[u8, 20];
+    var words: arr[int, 5] = { h0, h1, h2, h3, h4 };
+    var[mut] wi: int = 0;
+    loop (wi < 5) {
+        var wv: int = words[wi];
+        out[wi * 4] = to_u8(.shr(wv, 24));
+        out[(wi * 4) + 1] = to_u8(.shr(wv, 16));
+        out[(wi * 4) + 2] = to_u8(.shr(wv, 8));
+        out[(wi * 4) + 3] = to_u8(wv);
+        wi = wi + 1;
+    };
+    return out;
+};
+
+fun parse_hex_nibble_raw(b: int): int = {
+    if (b >= 48 and b <= 57) { return b - 48; };
+    if (b >= 97 and b <= 102) { return b - 87; };
+    if (b >= 65 and b <= 70) { return b - 55; };
+    return 0;
+};
+
+fun[exp] sha256_bytes(data[bor]: vec[u8]): vec[u8] = {
+    var hex_str: str = std::hash::sha256_bytes_hex(data);
+    var src: vec[u8] = .str_bytes(hex_str);
+    var[mut] out: vec[u8] = {};
+    out.reserve(32);
+    var[mut] i: int = 0;
+    loop (i + 1 < .len(src)) {
+        var hi: int = parse_hex_nibble_raw(.widen(src[i]));
+        var lo: int = parse_hex_nibble_raw(.widen(src[i + 1]));
+        out.push(to_u8(.shl(hi, 4) + lo));
+        i = i + 2;
+    };
+    return out;
+};
+
+fun[exp] double_sha256_bytes(data[bor]: vec[u8]): vec[u8] = {
+    var first: vec[u8] = sha256_bytes(data);
+    return sha256_bytes([bor]first);
+};

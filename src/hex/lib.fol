@@ -1,0 +1,198 @@
+// RFC 4648 Base16 (hex) encoder, 256-byte LUT decoder, and compile-time proofs.
+
+use std: pkg = {"std"};
+
+fun hex_lut(): arr[u8, 256] = {
+    var[mut] t: arr[u8, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        t[i] = 255;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < 10) {
+        t[48 + i] = .narrow(i) || 0;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < 6) {
+        t[65 + i] = .narrow(10 + i) || 0;
+        t[97 + i] = .narrow(10 + i) || 0;
+        i = i + 1;
+    };
+    return t;
+};
+
+fun encode_nibble_int(n: int, upper: bol): int = {
+    if (n < 10) { return 48 + n; };
+    if (upper) { return 55 + n; };
+    return 87 + n;
+};
+
+fun encode_nibble(n: int, upper: bol): u8 = {
+    return .narrow(encode_nibble_int(n, upper)) || 48;
+};
+
+fun[exp] encoded_len(byte_len: int): int = {
+    if (byte_len <= 0) { return 0; };
+    return byte_len * 2;
+};
+
+fun[exp] decoded_len(hex_len: int): int / CodeError = {
+    if (hex_len < 0) {
+        report err_new(CodeErrorKind::InvalidLength, 0, 0);
+    };
+    if (hex_len % 2 != 0) {
+        report err_new(CodeErrorKind::InvalidLength, hex_len, 0);
+    };
+    return hex_len / 2;
+};
+
+pro[exp] encode_into(out[mut, bor]: vec[u8], data[bor]: vec[u8], upper: bol): non = {
+    var n: int = .len(data);
+    out.reserve(.len(out) + encoded_len(n));
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(data[i]);
+        out.push(encode_nibble(.bit_and(.shr(b, 4), 15), upper));
+        out.push(encode_nibble(.bit_and(b, 15), upper));
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] decode_into(out[mut, bor]: vec[u8], src[bor]: vec[u8]): int / CodeError = {
+    var saved_len: int = .len(out);
+    var n: int = .len(src);
+    if (n % 2 != 0) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var lut: arr[u8, 256] = hex_lut();
+    var written: int = n / 2;
+    out.reserve(saved_len + written);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b0: u8 = src[i];
+        var hi: int = .widen(lut[.widen(b0)]);
+        if (hi == 255) {
+            rollback_vec(out, saved_len);
+            report err_new(CodeErrorKind::InvalidByte, i, b0);
+        };
+        var b1: u8 = src[i + 1];
+        var lo: int = .widen(lut[.widen(b1)]);
+        if (lo == 255) {
+            rollback_vec(out, saved_len);
+            report err_new(CodeErrorKind::InvalidByte, i + 1, b1);
+        };
+        out.push(to_u8(.shl(hi, 4) + lo));
+        i = i + 2;
+    };
+    return written;
+};
+
+fun encode_impl(data[bor]: vec[u8], upper: bol): str = {
+    var n: int = .len(data);
+    var[mut] out: vec[u8] = {};
+    out.reserve(encoded_len(n));
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: int = .widen(data[i]);
+        out.push(encode_nibble(.bit_and(.shr(b, 4), 15), upper));
+        out.push(encode_nibble(.bit_and(b, 15), upper));
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] encode(data[bor]: vec[u8]): str = {
+    return encode_impl(data, false);
+};
+
+fun[exp] encode_upper(data[bor]: vec[u8]): str = {
+    return encode_impl(data, true);
+};
+
+fun[exp] encode_str(text: str): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    return encode_impl([bor]raw, false);
+};
+
+fun[exp] decode_bytes(src[bor]: vec[u8]): vec[u8] / CodeError = {
+    var n: int = .len(src);
+    if (n % 2 != 0) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var lut: arr[u8, 256] = hex_lut();
+    var[mut] out: vec[u8] = {};
+    out.reserve(n / 2);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b0: u8 = src[i];
+        var hi: int = .widen(lut[.widen(b0)]);
+        if (hi == 255) {
+            report err_new(CodeErrorKind::InvalidByte, i, b0);
+        };
+        var b1: u8 = src[i + 1];
+        var lo: int = .widen(lut[.widen(b1)]);
+        if (lo == 255) {
+            report err_new(CodeErrorKind::InvalidByte, i + 1, b1);
+        };
+        out.push(to_u8(.shl(hi, 4) + lo));
+        i = i + 2;
+    };
+    return out;
+};
+
+fun[exp] decode(text: str): vec[u8] / CodeError = {
+    var raw: vec[u8] = .str_bytes(text);
+    return decode_bytes([bor]raw) || report;
+};
+
+fun[exp] validate(text: str): bol = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    if (n % 2 != 0) { return false; };
+    var lut: arr[u8, 256] = hex_lut();
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (lut[.widen(raw[i])] == 255) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
+thm[exp] encoded_len_exact(n: int):
+0 <= n and n <= 1000000 ->
+encoded_len(n) == 2 * n and encoded_len(n) >= 0 = prf {
+    fix h;
+    unf encoded_len;
+    lia;
+};
+
+thm[exp] encode_nibble_lower_ascii(n: int):
+0 <= n and n <= 15 ->
+(48 <= encode_nibble_int(n, false) and encode_nibble_int(n, false) <= 57)
+or (97 <= encode_nibble_int(n, false) and encode_nibble_int(n, false) <= 102) = prf {
+    fix h;
+    unf encode_nibble_int;
+    lia;
+};
+
+thm[exp] encode_nibble_upper_ascii(n: int):
+0 <= n and n <= 15 ->
+(48 <= encode_nibble_int(n, true) and encode_nibble_int(n, true) <= 57)
+or (65 <= encode_nibble_int(n, true) and encode_nibble_int(n, true) <= 70) = prf {
+    fix h;
+    unf encode_nibble_int;
+    lia;
+};
+
+fun lut_index(b: u8): int = {
+    return .widen(b);
+};
+
+thm[exp] byte_in_lut_bounds(b: u8):
+0 <= lut_index(b) and lut_index(b) <= 255 = prf {
+    unf lut_index;
+    lia;
+};

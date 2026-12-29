@@ -1,0 +1,117 @@
+// Phase 1 tests: hex (RFC 4648 Base16), CodeError diagnostics, rollback, and internal SHA-1/SHA-256.
+
+fun arr20_to_vec(a: arr[u8, 20]): vec[u8] = {
+    var[mut] out: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < 20) {
+        out.push(a[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+pro[] test_hex_error(
+    label: str,
+    input: str,
+    want_kind: libcode::CodeErrorKind,
+    want_off: int,
+    want_byte: u8,
+): int = {
+    var[mut] ok: bol = false;
+    var _dec: vec[u8] = libcode::hex::decode(input) || on(e) {
+        ok = libcode::err_kind_eq([bor]e.kind, [bor]want_kind)
+        and e.offset == want_off
+        and e.byte_val == want_byte;
+        return expect_true(label, ok);
+    };
+    return expect_true(label, false);
+};
+
+pro[] run_hex_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // RFC 4648 Section 10 Base16 vectors
+    bad = bad + expect_true("hex enc empty", libcode::hex::encode_str("") == "");
+    bad = bad + expect_true("hex enc f", libcode::hex::encode_str("f") == "66");
+    bad = bad + expect_true("hex enc fo", libcode::hex::encode_str("fo") == "666f");
+    bad = bad + expect_true("hex enc foo", libcode::hex::encode_str("foo") == "666f6f");
+    bad = bad + expect_true("hex enc foob", libcode::hex::encode_str("foob") == "666f6f62");
+    bad = bad + expect_true("hex enc fooba", libcode::hex::encode_str("fooba") == "666f6f6261");
+    bad = bad + expect_true("hex enc foobar", libcode::hex::encode_str("foobar") == "666f6f626172");
+
+    var raw_fb: vec[u8] = .str_bytes("foobar");
+    bad = bad + expect_true("hex enc upper foobar", libcode::hex::encode_upper([bor]raw_fb) == "666F6F626172");
+    bad = bad + expect_true("hex encoded_len", libcode::hex::encoded_len(6) == 12 and libcode::hex::encoded_len(0) == 0);
+
+    var dlen: int = libcode::hex::decoded_len(12) || -1;
+    bad = bad + expect_true("hex decoded_len even", dlen == 6);
+    bad = bad + expect_true("hex decoded_len odd fails", check(libcode::hex::decoded_len(5)));
+
+    // Decode lower, upper, mixed case, and binary bytes
+    var empty_bytes: vec[u8] = {};
+    var dec_fb: vec[u8] = libcode::hex::decode("666f6F626172") || [cln]empty_bytes;
+    bad = bad + expect_true("hex decode mixed foobar", .str_from_bytes(dec_fb) == "foobar");
+
+    var all_bin: vec[u8] = { 0, 15, 16, 127, 128, 222, 173, 190, 239, 255 };
+    var enc_bin: str = libcode::hex::encode([bor]all_bin);
+    bad = bad + expect_true("hex binary encode", enc_bin == "000f107f80deadbeefff");
+    var dec_bin: vec[u8] = libcode::hex::decode(enc_bin) || [cln]empty_bytes;
+    bad = bad + expect_true("hex binary roundtrip", libcode::bytes_eq([bor]all_bin, [bor]dec_bin));
+
+    // Validate helper
+    bad = bad + expect_true("hex validate valid", libcode::hex::validate("deadBEEF0123"));
+    bad = bad + expect_true("hex validate empty", libcode::hex::validate(""));
+    bad = bad + expect_true("hex validate odd", not libcode::hex::validate("abc"));
+    bad = bad + expect_true("hex validate invalid char", not libcode::hex::validate("0g"));
+
+    // Exact error kinds and byte offsets
+    bad = bad + test_hex_error("hex odd length error", "abc", libcode::CodeErrorKind::InvalidLength, 3, 0);
+    bad = bad + test_hex_error("hex invalid hi nibble offset", "abG1", libcode::CodeErrorKind::InvalidByte, 2, 71);
+    bad = bad + test_hex_error("hex invalid lo nibble offset", "ab1z", libcode::CodeErrorKind::InvalidByte, 3, 122);
+
+    // Zero-alloc encode_into and decode_into with transactional rollback
+    var[mut] enc_buf: vec[u8] = { 91 };
+    libcode::hex::encode_into([mut, bor]enc_buf, [bor]raw_fb, true);
+    enc_buf.push(93);
+    bad = bad + expect_true("hex encode_into appends", .str_from_bytes(enc_buf) == "[666F6F626172]");
+
+    var[mut] dec_buf: vec[u8] = { 222, 173 };
+    var src_ok: vec[u8] = .str_bytes("beef");
+    var wrote: int = libcode::hex::decode_into([mut, bor]dec_buf, [bor]src_ok) || -1;
+    var want_ok: vec[u8] = { 222, 173, 190, 239 };
+    bad = bad + expect_true("hex decode_into appends", wrote == 2 and libcode::bytes_eq([bor]dec_buf, [bor]want_ok));
+
+    var[mut] rb_buf: vec[u8] = { 222, 173 };
+    var src_bad: vec[u8] = .str_bytes("666f6fZZ");
+    var failed_rb: bol = check(libcode::hex::decode_into([mut, bor]rb_buf, [bor]src_bad));
+    var want_rb: vec[u8] = { 222, 173 };
+    bad = bad + expect_true("hex decode_into rollback on error", failed_rb and libcode::bytes_eq([bor]rb_buf, [bor]want_rb));
+
+    // Error formatting
+    var e_sample: libcode::CodeError = libcode::err_new(libcode::CodeErrorKind::InvalidByte, 7, 122);
+    var e_text: str = libcode::err_format([bor]e_sample);
+    bad = bad + expect_true("err_format includes details", e_text == "invalid byte at offset 7 (byte 0x7a)");
+
+    // Internal RFC 3174 SHA-1 NIST vectors
+    var s0_in: vec[u8] = .str_bytes("");
+    var s0_vec: vec[u8] = arr20_to_vec(libcode::sha1_bytes([bor]s0_in));
+    bad = bad + expect_true("sha1 empty", libcode::hex::encode([bor]s0_vec) == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+
+    var s1_in: vec[u8] = .str_bytes("abc");
+    var s1_vec: vec[u8] = arr20_to_vec(libcode::sha1_bytes([bor]s1_in));
+    bad = bad + expect_true("sha1 abc", libcode::hex::encode([bor]s1_vec) == "a9993e364706816aba3e25717850c26c9cd0d89d");
+
+    var s2_in: vec[u8] = .str_bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    var s2_vec: vec[u8] = arr20_to_vec(libcode::sha1_bytes([bor]s2_in));
+    bad = bad + expect_true("sha1 448-bit two-block", libcode::hex::encode([bor]s2_vec) == "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+
+    // Internal double-SHA256 bridge
+    var d256_in: vec[u8] = .str_bytes("hello");
+    var d256_out: vec[u8] = libcode::double_sha256_bytes([bor]d256_in);
+    bad = bad + expect_true(
+        "double_sha256 hello",
+        libcode::hex::encode([bor]d256_out) == "9595c9df90075148eb06860365df33584b75bff782a510c6cd4883a419833d50",
+    );
+
+    return bad;
+};
