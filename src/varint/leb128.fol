@@ -1,0 +1,209 @@
+// DWARF / Protobuf 64-bit ULEB128 and SLEB128 codecs (canonical and lenient).
+
+con U64_MAX_VAL: u64 = 18446744073709551615;
+con U64_SIGN_BIT: u64 = 9223372036854775808;
+con U64_I64_MAX: u64 = 9223372036854775807;
+con U64_SIGN_FILL7: u64 = 18302628885633695744;
+
+fun i64_to_twos_u64(v: i64): u64 = {
+    if (v >= 0) {
+        return .narrow(v) || 0;
+    };
+    var mag: u64 = .narrow((0 - 1) - v) || 0;
+    return U64_MAX_VAL - mag;
+};
+
+fun twos_u64_to_i64(bits: u64): i64 = {
+    if (bits <= U64_I64_MAX) {
+        return .narrow(bits) || 0;
+    };
+    var mag: u64 = U64_MAX_VAL - bits;
+    var mag_i: i64 = .narrow(mag) || 0;
+    return (0 - 1) - mag_i;
+};
+
+fun[exp] uleb128_encoded_len(v: u64): int = {
+    var[mut] cur: u64 = v;
+    var[mut] count: int = 1;
+    loop (cur >= 128) {
+        cur = cur / 128;
+        count = count + 1;
+    };
+    return count;
+};
+
+fun[exp] sleb128_encoded_len(v: i64): int = {
+    var is_neg: bol = v < 0;
+    var[mut] bits: u64 = i64_to_twos_u64(v);
+    var[mut] count: int = 0;
+    var[mut] done: bol = false;
+    loop (not done) {
+        var chunk: u64 = bits % 128;
+        var[mut] next_bits: u64 = bits / 128;
+        if (is_neg) { next_bits = next_bits + U64_SIGN_FILL7; };
+        count = count + 1;
+        if ((not is_neg and next_bits == 0 and chunk < 64)
+            or (is_neg and next_bits == U64_MAX_VAL and chunk >= 64)) {
+            done = true;
+        } else {
+            bits = next_bits;
+        };
+    };
+    return count;
+};
+
+pro[exp] uleb128_encode_into(out[mut, bor]: vec[u8], v: u64): int = {
+    var[mut] cur: u64 = v;
+    var[mut] count: int = 0;
+    var[mut] done: bol = false;
+    loop (not done) {
+        var low_u64: u64 = cur % 128;
+        var low: int = .narrow(low_u64) || 0;
+        cur = cur / 128;
+        if (cur != 0) {
+            out.push(to_u8(low + 128));
+        } else {
+            out.push(to_u8(low));
+            done = true;
+        };
+        count = count + 1;
+    };
+    return count;
+};
+
+pro[exp] sleb128_encode_into(out[mut, bor]: vec[u8], v: i64): int = {
+    var is_neg: bol = v < 0;
+    var[mut] bits: u64 = i64_to_twos_u64(v);
+    var[mut] count: int = 0;
+    var[mut] done: bol = false;
+    loop (not done) {
+        var chunk_u64: u64 = bits % 128;
+        var chunk: int = .narrow(chunk_u64) || 0;
+        var[mut] next_bits: u64 = bits / 128;
+        if (is_neg) { next_bits = next_bits + U64_SIGN_FILL7; };
+        if ((not is_neg and next_bits == 0 and chunk < 64)
+            or (is_neg and next_bits == U64_MAX_VAL and chunk >= 64)) {
+            out.push(to_u8(chunk));
+            done = true;
+        } else {
+            out.push(to_u8(chunk + 128));
+            bits = next_bits;
+        };
+        count = count + 1;
+    };
+    return count;
+};
+
+fun uleb128_decode_impl(buf[bor]: vec[u8], offset: int, canonical: bol): VarintResult / CodeError = {
+    var n: int = .len(buf);
+    if (offset < 0 or offset >= n) {
+        report err_new(CodeErrorKind::UnexpectedEof, offset, 0);
+    };
+    var[mut] acc: u64 = 0;
+    var[mut] mult: u64 = 1;
+    var[mut] shift: int = 0;
+    var[mut] pos: int = offset;
+    loop (pos < n) {
+        var b: u8 = buf[pos];
+        var bi: int = from_u8(b);
+        if (shift == 63) {
+            if (bi > 1) {
+                report err_new(CodeErrorKind::Overflow, pos, b);
+            };
+            if (canonical and bi == 0) {
+                report err_new(CodeErrorKind::NonCanonical, pos, b);
+            };
+            if (bi == 1) {
+                acc = acc + U64_SIGN_BIT;
+            };
+            return { value = acc, consumed = (pos - offset) + 1 };
+        };
+        var low: int = .bit_and(bi, 127);
+        var low_u64: u64 = .widen(to_u8(low));
+        acc = acc + (low_u64 * mult);
+        var consumed: int = (pos - offset) + 1;
+        if (.bit_and(bi, 128) == 0) {
+            if (canonical and consumed > 1 and bi == 0) {
+                report err_new(CodeErrorKind::NonCanonical, pos, b);
+            };
+            return { value = acc, consumed = consumed };
+        };
+        mult = mult * 128;
+        shift = shift + 7;
+        pos = pos + 1;
+    };
+    report err_new(CodeErrorKind::UnexpectedEof, n, 0);
+};
+
+fun[exp] uleb128_decode_at(buf[bor]: vec[u8], offset: int): VarintResult / CodeError = {
+    return uleb128_decode_impl(buf, offset, false) || report;
+};
+
+fun[exp] uleb128_decode_canonical_at(buf[bor]: vec[u8], offset: int): VarintResult / CodeError = {
+    return uleb128_decode_impl(buf, offset, true) || report;
+};
+
+fun sleb128_decode_impl(
+    buf[bor]: vec[u8],
+    offset: int,
+    canonical: bol,
+): SignedVarintResult / CodeError = {
+    var n: int = .len(buf);
+    if (offset < 0 or offset >= n) {
+        report err_new(CodeErrorKind::UnexpectedEof, offset, 0);
+    };
+    var[mut] acc: u64 = 0;
+    var[mut] mult: u64 = 1;
+    var[mut] shift: int = 0;
+    var[mut] pos: int = offset;
+    var[mut] prev_byte: int = 0;
+    loop (pos < n) {
+        var b: u8 = buf[pos];
+        var bi: int = from_u8(b);
+        var consumed: int = (pos - offset) + 1;
+        if (shift == 63) {
+            if (bi != 0 and bi != 127) {
+                report err_new(CodeErrorKind::Overflow, pos, b);
+            };
+            if (canonical) {
+                if ((bi == 0 and .bit_and(prev_byte, 64) == 0)
+                    or (bi == 127 and .bit_and(prev_byte, 64) != 0)) {
+                    report err_new(CodeErrorKind::NonCanonical, pos, b);
+                };
+            };
+            if (bi == 127) {
+                acc = acc + U64_SIGN_BIT;
+            };
+            return { value = twos_u64_to_i64(acc), consumed = consumed };
+        };
+        var low: int = .bit_and(bi, 127);
+        var low_u64: u64 = .widen(to_u8(low));
+        acc = acc + (low_u64 * mult);
+        if (.bit_and(bi, 128) == 0) {
+            if (canonical and consumed > 1) {
+                if ((bi == 0 and .bit_and(prev_byte, 64) == 0)
+                    or (bi == 127 and .bit_and(prev_byte, 64) != 0)) {
+                    report err_new(CodeErrorKind::NonCanonical, pos, b);
+                };
+            };
+            if (.bit_and(bi, 64) != 0) {
+                var next_mult: u64 = mult * 128;
+                acc = acc + (U64_MAX_VAL - (next_mult - 1));
+            };
+            return { value = twos_u64_to_i64(acc), consumed = consumed };
+        };
+        prev_byte = bi;
+        mult = mult * 128;
+        shift = shift + 7;
+        pos = pos + 1;
+    };
+    report err_new(CodeErrorKind::UnexpectedEof, n, 0);
+};
+
+fun[exp] sleb128_decode_at(buf[bor]: vec[u8], offset: int): SignedVarintResult / CodeError = {
+    return sleb128_decode_impl(buf, offset, false) || report;
+};
+
+fun[exp] sleb128_decode_canonical_at(buf[bor]: vec[u8], offset: int): SignedVarintResult / CodeError = {
+    return sleb128_decode_impl(buf, offset, true) || report;
+};

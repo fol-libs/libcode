@@ -1,0 +1,80 @@
+// Variable-length integer constants, ZigZag 32/64 codecs, and bijectivity proofs.
+
+use std: pkg = {"std"};
+
+con[exp] QUIC_MAX_VARINT: u64 = 4611686018427387903;
+con[exp] LEB128_MAX_BYTES: int = 10;
+
+fun[exp] zigzag_encode_i32(v: i32): u32 = {
+    var w: int = .widen(v);
+    if (w >= 0) {
+        return .narrow(w * 2) || 0;
+    };
+    return .narrow((((0 - 1) - w) * 2) + 1) || 0;
+};
+
+fun[exp] zigzag_decode_u32(v: u32): i32 = {
+    var w: int = .widen(v);
+    if (w % 2 == 0) {
+        return .narrow(w / 2) || 0;
+    };
+    return .narrow((0 - 1) - (w / 2)) || 0;
+};
+
+fun[exp] zigzag_encode_i64(v: i64): u64 = {
+    if (v >= 0) {
+        var mag: u64 = .narrow(v) || 0;
+        return mag * 2;
+    };
+    var mag: u64 = .narrow((0 - 1) - v) || 0;
+    return (mag * 2) + 1;
+};
+
+fun[exp] zigzag_decode_u64(v: u64): i64 = {
+    var half: u64 = v / 2;
+    var half_i: i64 = .narrow(half) || 0;
+    if (v % 2 == 0) {
+        return half_i;
+    };
+    return (0 - 1) - half_i;
+};
+
+thm[exp] zigzag_i32_roundtrip(x: i32):
+zigzag_decode_u32(zigzag_encode_i32(x)) == x = prf {
+    unf zigzag_decode_u32, zigzag_encode_i32;
+    lia;
+};
+
+thm[exp] zigzag_i32_parity_nonneg(x: i32):
+x >= 0 -> zigzag_encode_i32(x) % 2 == 0 = prf {
+    fix h;
+    unf zigzag_encode_i32;
+    lia;
+};
+
+thm[exp] zigzag_i32_parity_neg(x: i32):
+x < 0 -> zigzag_encode_i32(x) % 2 == 1 = prf {
+    fix h;
+    unf zigzag_encode_i32;
+    lia;
+};
+
+thm[exp] zigzag_i64_roundtrip(x: i64):
+zigzag_decode_u64(zigzag_encode_i64(x)) == x = prf {
+    unf zigzag_decode_u64, zigzag_encode_i64;
+    lia;
+};
+
+thm[exp] zigzag_i64_parity_nonneg(x: i64):
+x >= 0 -> zigzag_encode_i64(x) % 2 == 0 = prf {
+    fix h;
+    unf zigzag_encode_i64;
+    lia;
+};
+
+thm[exp] zigzag_i64_parity_neg(x: i64):
+x < 0 -> zigzag_encode_i64(x) % 2 == 1 = prf {
+    fix h;
+    unf zigzag_encode_i64;
+    lia;
+};

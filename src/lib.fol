@@ -10,6 +10,7 @@ use[exp] base85: loc = {"base85"};
 use[exp] bech32: loc = {"bech32"};
 use[exp] punycode: loc = {"punycode"};
 use[exp] percent: loc = {"percent"};
+use[exp] varint: loc = {"varint"};
 use[exp] multibase: loc = {"multibase"};
 
 con[exp] VERSION: str = "0.1.0";

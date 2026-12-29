@@ -1,0 +1,169 @@
+// RFC 9000 Section 16 QUIC variable-length integers and compile-time width proofs.
+
+fun[exp] quic_encoded_len(v: u64): int = {
+    if (v <= 63) { return 1; };
+    if (v <= 16383) { return 2; };
+    if (v <= 1073741823) { return 4; };
+    if (v <= QUIC_MAX_VARINT) { return 8; };
+    return 0;
+};
+
+fun[exp] quic_peek_len(first_byte: u8): int = {
+    if (first_byte < 64) { return 1; };
+    if (first_byte < 128) { return 2; };
+    if (first_byte < 192) { return 4; };
+    return 8;
+};
+
+fun u64_extract_byte(v: u64, byte_idx: int): u8 = {
+    var[mut] cur: u64 = v;
+    var[mut] k: int = 0;
+    loop (k < byte_idx) {
+        cur = cur / 256;
+        k = k + 1;
+    };
+    var b_u64: u64 = cur % 256;
+    return .narrow(b_u64) || 0;
+};
+
+pro[exp] quic_encode_into(out[mut, bor]: vec[u8], v: u64): int / CodeError = {
+    var width: int = quic_encoded_len(v);
+    if (width == 0) {
+        report err_new(CodeErrorKind::Overflow, 0, 0);
+    };
+    out.reserve(.len(out) + width);
+    if (width == 1) {
+        out.push(u64_extract_byte(v, 0));
+        return 1;
+    };
+    if (width == 2) {
+        var b0: int = from_u8(u64_extract_byte(v, 1));
+        out.push(to_u8(.bit_or(0x40, b0)));
+        out.push(u64_extract_byte(v, 0));
+        return 2;
+    };
+    if (width == 4) {
+        var b0: int = from_u8(u64_extract_byte(v, 3));
+        out.push(to_u8(.bit_or(0x80, b0)));
+        out.push(u64_extract_byte(v, 2));
+        out.push(u64_extract_byte(v, 1));
+        out.push(u64_extract_byte(v, 0));
+        return 4;
+    };
+    var b0: int = from_u8(u64_extract_byte(v, 7));
+    out.push(to_u8(.bit_or(0xC0, b0)));
+    out.push(u64_extract_byte(v, 6));
+    out.push(u64_extract_byte(v, 5));
+    out.push(u64_extract_byte(v, 4));
+    out.push(u64_extract_byte(v, 3));
+    out.push(u64_extract_byte(v, 2));
+    out.push(u64_extract_byte(v, 1));
+    out.push(u64_extract_byte(v, 0));
+    return 8;
+};
+
+fun[exp] quic_encode(v: u64): vec[u8] / CodeError = {
+    var width: int = quic_encoded_len(v);
+    if (width == 0) {
+        report err_new(CodeErrorKind::Overflow, 0, 0);
+    };
+    var[mut] out: vec[u8] = {};
+    out.reserve(width);
+    if (width == 1) {
+        out.push(u64_extract_byte(v, 0));
+        return out;
+    };
+    if (width == 2) {
+        var b0: int = from_u8(u64_extract_byte(v, 1));
+        out.push(to_u8(.bit_or(0x40, b0)));
+        out.push(u64_extract_byte(v, 0));
+        return out;
+    };
+    if (width == 4) {
+        var b0: int = from_u8(u64_extract_byte(v, 3));
+        out.push(to_u8(.bit_or(0x80, b0)));
+        out.push(u64_extract_byte(v, 2));
+        out.push(u64_extract_byte(v, 1));
+        out.push(u64_extract_byte(v, 0));
+        return out;
+    };
+    var b0: int = from_u8(u64_extract_byte(v, 7));
+    out.push(to_u8(.bit_or(0xC0, b0)));
+    out.push(u64_extract_byte(v, 6));
+    out.push(u64_extract_byte(v, 5));
+    out.push(u64_extract_byte(v, 4));
+    out.push(u64_extract_byte(v, 3));
+    out.push(u64_extract_byte(v, 2));
+    out.push(u64_extract_byte(v, 1));
+    out.push(u64_extract_byte(v, 0));
+    return out;
+};
+
+fun[exp] quic_decode_at(buf[bor]: vec[u8], offset: int): VarintResult / CodeError = {
+    var n: int = .len(buf);
+    if (offset < 0 or offset >= n) {
+        report err_new(CodeErrorKind::UnexpectedEof, offset, 0);
+    };
+    var first: u8 = buf[offset];
+    var need: int = quic_peek_len(first);
+    if (offset + need > n) {
+        report err_new(CodeErrorKind::UnexpectedEof, n, 0);
+    };
+    var top6: u8 = to_u8(.bit_and(from_u8(first), 63));
+    var[mut] acc: u64 = .widen(top6);
+    var[mut] i: int = 1;
+    loop (i < need) {
+        var next_b: u64 = .widen(buf[offset + i]);
+        acc = (acc * 256) + next_b;
+        i = i + 1;
+    };
+    return { value = acc, consumed = need };
+};
+
+fun[exp] quic_decode_canonical_at(buf[bor]: vec[u8], offset: int): VarintResult / CodeError = {
+    var res: VarintResult = quic_decode_at(buf, offset) || report;
+    if (quic_encoded_len(res.value) != res.consumed) {
+        report err_new(CodeErrorKind::NonCanonical, offset, buf[offset]);
+    };
+    return res;
+};
+
+thm[exp] quic_encoded_len_valid(v: u64):
+v <= 4611686018427387903 ->
+quic_encoded_len(v) == 1
+or quic_encoded_len(v) == 2
+or quic_encoded_len(v) == 4
+or quic_encoded_len(v) == 8 = prf {
+    fix h;
+    unf quic_encoded_len;
+    lia;
+};
+
+thm[exp] quic_encoded_len_overflow(v: u64):
+v > 4611686018427387903 ->
+quic_encoded_len(v) == 0 = prf {
+    fix h;
+    unf quic_encoded_len;
+    lia;
+};
+
+thm[exp] quic_encoded_len_thresholds:
+quic_encoded_len(63) == 1
+and quic_encoded_len(64) == 2
+and quic_encoded_len(16383) == 2
+and quic_encoded_len(16384) == 4
+and quic_encoded_len(1073741823) == 4
+and quic_encoded_len(1073741824) == 8
+and quic_encoded_len(4611686018427387903) == 8
+and quic_encoded_len(4611686018427387904) == 0 = prf {
+    evl;
+};
+
+thm[exp] quic_peek_len_valid(b: u8):
+quic_peek_len(b) == 1
+or quic_peek_len(b) == 2
+or quic_peek_len(b) == 4
+or quic_peek_len(b) == 8 = prf {
+    unf quic_peek_len;
+    lia;
+};

@@ -1,0 +1,189 @@
+// Phase 5 tests: ZigZag 32/64, ULEB128, SLEB128, and RFC 9000 QUIC varints.
+
+pro[] test_quic_vec(label: str, val: u64, want_hex: str): int = {
+    var empty: vec[u8] = {};
+    var want: vec[u8] = libcode::hex::decode(want_hex) || [cln]empty;
+    var enc: vec[u8] = libcode::varint::quic_encode(val) || [cln]empty;
+    var[mut] enc_into: vec[u8] = {};
+    var wrote: int = libcode::varint::quic_encode_into([mut, bor]enc_into, val) || -1;
+    var dec: libcode::VarintResult = libcode::varint::quic_decode_at([bor]want, 0) || on(_e) {
+        return expect_true(label, false);
+    };
+    var dec_c: libcode::VarintResult = libcode::varint::quic_decode_canonical_at([bor]want, 0) || on(_e) {
+        return expect_true(label, false);
+    };
+    var ok: bol = libcode::bytes_eq([bor]enc, [bor]want)
+    and libcode::bytes_eq([bor]enc_into, [bor]want)
+    and wrote == .len(want)
+    and libcode::varint::quic_encoded_len(val) == .len(want)
+    and dec.value == val and dec.consumed == .len(want)
+    and dec_c.value == val and dec_c.consumed == .len(want);
+    return expect_true(label, ok);
+};
+
+pro[] test_uleb_vec(label: str, val: u64, want_hex: str): int = {
+    var empty: vec[u8] = {};
+    var want: vec[u8] = libcode::hex::decode(want_hex) || [cln]empty;
+    var[mut] buf: vec[u8] = {};
+    var wrote: int = libcode::varint::uleb128_encode_into([mut, bor]buf, val);
+    var dec: libcode::VarintResult = libcode::varint::uleb128_decode_canonical_at([bor]buf, 0) || on(_e) {
+        return expect_true(label, false);
+    };
+    var ok: bol = libcode::bytes_eq([bor]buf, [bor]want)
+    and wrote == .len(want)
+    and libcode::varint::uleb128_encoded_len(val) == .len(want)
+    and dec.value == val and dec.consumed == .len(want);
+    return expect_true(label, ok);
+};
+
+pro[] test_sleb_vec(label: str, val: i64, want_hex: str): int = {
+    var empty: vec[u8] = {};
+    var want: vec[u8] = libcode::hex::decode(want_hex) || [cln]empty;
+    var[mut] buf: vec[u8] = {};
+    var wrote: int = libcode::varint::sleb128_encode_into([mut, bor]buf, val);
+    var dec: libcode::SignedVarintResult = libcode::varint::sleb128_decode_canonical_at([bor]buf, 0) || on(_e) {
+        return expect_true(label, false);
+    };
+    var ok: bol = libcode::bytes_eq([bor]buf, [bor]want)
+    and wrote == .len(want)
+    and libcode::varint::sleb128_encoded_len(val) == .len(want)
+    and dec.value == val and dec.consumed == .len(want);
+    return expect_true(label, ok);
+};
+
+pro[] run_varint_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // ZigZag 32-bit and 64-bit exact mapping + MIN/MAX boundaries
+    bad = bad + expect_true("zigzag32 0,-1,1,-2",
+        libcode::varint::zigzag_encode_i32(0) == 0
+        and libcode::varint::zigzag_encode_i32(-1) == 1
+        and libcode::varint::zigzag_encode_i32(1) == 2
+        and libcode::varint::zigzag_encode_i32(-2) == 3);
+    var i32_max: i32 = 2147483647;
+    var i32_min: i32 = 0 - 2147483647 - 1;
+    bad = bad + expect_true("zigzag32 MAX/MIN",
+        libcode::varint::zigzag_encode_i32(i32_max) == 4294967294
+        and libcode::varint::zigzag_encode_i32(i32_min) == 4294967295
+        and libcode::varint::zigzag_decode_u32(4294967294) == i32_max
+        and libcode::varint::zigzag_decode_u32(4294967295) == i32_min);
+
+    var i64_max: i64 = 9223372036854775807;
+    var i64_min: i64 = 0 - 9223372036854775807 - 1;
+    bad = bad + expect_true("zigzag64 0,-1,1,-2,MAX,MIN",
+        libcode::varint::zigzag_encode_i64(0) == 0
+        and libcode::varint::zigzag_encode_i64(-1) == 1
+        and libcode::varint::zigzag_encode_i64(1) == 2
+        and libcode::varint::zigzag_encode_i64(-2) == 3
+        and libcode::varint::zigzag_encode_i64(i64_max) == 18446744073709551614
+        and libcode::varint::zigzag_encode_i64(i64_min) == 18446744073709551615
+        and libcode::varint::zigzag_decode_u64(18446744073709551614) == i64_max
+        and libcode::varint::zigzag_decode_u64(18446744073709551615) == i64_min);
+
+    // ULEB128 golden vectors + overflow, overlong, and EOF checks
+    bad = bad + test_uleb_vec("uleb128 0", 0, "00");
+    bad = bad + test_uleb_vec("uleb128 127", 127, "7f");
+    bad = bad + test_uleb_vec("uleb128 128", 128, "8001");
+    bad = bad + test_uleb_vec("uleb128 624485", 624485, "e58e26");
+    bad = bad + test_uleb_vec("uleb128 u64::MAX", 18446744073709551615, "ffffffffffffffffff01");
+
+    var uleb_ovf10: vec[u8] = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 2 };
+    var uleb_ovf11: vec[u8] = { 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 1 };
+    var uleb_overlong: vec[u8] = { 128, 0 };
+    var uleb_trunc: vec[u8] = { 128 };
+    var vr_zero: libcode::VarintResult = { value = 0, consumed = 0 };
+
+    var[mut] u_ovf10_ok: bol = false;
+    var _u1: libcode::VarintResult = libcode::varint::uleb128_decode_at([bor]uleb_ovf10, 0) || on(e) {
+        u_ovf10_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow);
+        vr_zero
+    };
+    bad = bad + expect_true("uleb128 10th byte 0x02 -> Overflow", u_ovf10_ok);
+    bad = bad + expect_true("uleb128 11-byte stream -> Overflow", check(libcode::varint::uleb128_decode_at([bor]uleb_ovf11, 0)));
+
+    var u_lenient: libcode::VarintResult = libcode::varint::uleb128_decode_at([bor]uleb_overlong, 0) || vr_zero;
+    bad = bad + expect_true("uleb128 lenient accepts overlong [0x80, 0x00]", u_lenient.value == 0 and u_lenient.consumed == 2);
+    var[mut] u_nc_ok: bol = false;
+    var _u2: libcode::VarintResult = libcode::varint::uleb128_decode_canonical_at([bor]uleb_overlong, 0) || on(e) {
+        u_nc_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        vr_zero
+    };
+    bad = bad + expect_true("uleb128 canonical rejects overlong [0x80, 0x00]", u_nc_ok);
+    bad = bad + expect_true("uleb128 truncated [0x80] -> UnexpectedEof", check(libcode::varint::uleb128_decode_at([bor]uleb_trunc, 0)));
+
+    // SLEB128 golden vectors + overflow & overlong checks
+    bad = bad + test_sleb_vec("sleb128 0", 0, "00");
+    bad = bad + test_sleb_vec("sleb128 -1", -1, "7f");
+    bad = bad + test_sleb_vec("sleb128 -64", -64, "40");
+    bad = bad + test_sleb_vec("sleb128 -65", -65, "bf7f");
+    bad = bad + test_sleb_vec("sleb128 -123456", -123456, "c0bb78");
+    bad = bad + test_sleb_vec("sleb128 i64::MAX", i64_max, "ffffffffffffffffff00");
+    bad = bad + test_sleb_vec("sleb128 i64::MIN", i64_min, "8080808080808080807f");
+
+    var sleb_ovf: vec[u8] = { 128, 128, 128, 128, 128, 128, 128, 128, 128, 1 };
+    var sleb_overlong_pos: vec[u8] = { 128, 0 };
+    var sleb_overlong_neg: vec[u8] = { 255, 127 };
+    var sr_zero: libcode::SignedVarintResult = { value = 0, consumed = 0 };
+
+    var[mut] s_ovf_ok: bol = false;
+    var _s1: libcode::SignedVarintResult = libcode::varint::sleb128_decode_at([bor]sleb_ovf, 0) || on(e) {
+        s_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow);
+        sr_zero
+    };
+    bad = bad + expect_true("sleb128 bad 10th sign byte -> Overflow", s_ovf_ok);
+
+    var[mut] s_nc1_ok: bol = false;
+    var _s2: libcode::SignedVarintResult = libcode::varint::sleb128_decode_canonical_at([bor]sleb_overlong_pos, 0) || on(e) {
+        s_nc1_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        sr_zero
+    };
+    var[mut] s_nc2_ok: bol = false;
+    var _s3: libcode::SignedVarintResult = libcode::varint::sleb128_decode_canonical_at([bor]sleb_overlong_neg, 0) || on(e) {
+        s_nc2_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        sr_zero
+    };
+    bad = bad + expect_true("sleb128 canonical rejects overlong [0x80,0x00] and [0xFF,0x7F]", s_nc1_ok and s_nc2_ok);
+
+    // QUIC RFC 9000 Section 16 & lsquic vectors
+    bad = bad + test_quic_vec("quic 0", 0, "00");
+    bad = bad + test_quic_vec("quic 37", 37, "25");
+    bad = bad + test_quic_vec("quic 63", 63, "3f");
+    bad = bad + test_quic_vec("quic 64", 64, "4040");
+    bad = bad + test_quic_vec("quic 15293", 15293, "7bbd");
+    bad = bad + test_quic_vec("quic 16383", 16383, "7fff");
+    bad = bad + test_quic_vec("quic 16384", 16384, "80004000");
+    bad = bad + test_quic_vec("quic 494878333", 494878333, "9d7f3e7d");
+    bad = bad + test_quic_vec("quic 1073741823", 1073741823, "bfffffff");
+    bad = bad + test_quic_vec("quic 1073741824", 1073741824, "c000000040000000");
+    bad = bad + test_quic_vec("quic 151288809941952652", 151288809941952652, "c2197c5eff14e88c");
+    bad = bad + test_quic_vec("quic MAX", 4611686018427387903, "ffffffffffffffff");
+
+    bad = bad + expect_true("quic MAX+1 -> Overflow", check(libcode::varint::quic_encode(4611686018427387904)));
+    bad = bad + expect_true("quic_peek_len 4 prefixes",
+        libcode::varint::quic_peek_len(0x25) == 1
+        and libcode::varint::quic_peek_len(0x7b) == 2
+        and libcode::varint::quic_peek_len(0x9d) == 4
+        and libcode::varint::quic_peek_len(0xc2) == 8);
+
+    // Non-canonical lsquic [0x40, 0x25] -> 37 lenient, NonCanonical strict
+    var q_nc_bytes: vec[u8] = { 0x40, 0x25 };
+    var q_len: libcode::VarintResult = libcode::varint::quic_decode_at([bor]q_nc_bytes, 0) || vr_zero;
+    bad = bad + expect_true("quic lenient [0x40,0x25] -> 37", q_len.value == 37 and q_len.consumed == 2);
+    var[mut] q_nc_ok: bol = false;
+    var _q1: libcode::VarintResult = libcode::varint::quic_decode_canonical_at([bor]q_nc_bytes, 0) || on(e) {
+        q_nc_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        vr_zero
+    };
+    bad = bad + expect_true("quic canonical rejects [0x40,0x25]", q_nc_ok);
+
+    // Truncated QUIC buffers -> UnexpectedEof
+    var qt1: vec[u8] = { 0x40 };
+    var qt2: vec[u8] = { 0x80, 0x00 };
+    var qt3: vec[u8] = { 0xC0, 0x00, 0x00, 0x00 };
+    bad = bad + expect_true("quic truncated 2/4/8-byte -> UnexpectedEof",
+        check(libcode::varint::quic_decode_at([bor]qt1, 0))
+        and check(libcode::varint::quic_decode_at([bor]qt2, 0))
+        and check(libcode::varint::quic_decode_at([bor]qt3, 0)));
+
+    return bad;
+};
