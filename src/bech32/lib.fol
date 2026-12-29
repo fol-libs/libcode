@@ -1,0 +1,312 @@
+// BIP-173 Bech32 and BIP-350 Bech32m codecs, polymod checksum, and 5<->8-bit conversion.
+
+use std: pkg = {"std"};
+
+con[exp] STANDARD_MAX_LEN: int = 90;
+
+con BECH32_ALPHA: str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+con BECH32_CONST: int = 1;
+con BECH32M_CONST: int = 0x2bc830a3;
+
+fun bech32_enc_table(): arr[u8, 32] = {
+    var src: vec[u8] = .str_bytes(BECH32_ALPHA);
+    var[mut] t: arr[u8, 32];
+    var[mut] i: int = 0;
+    loop (i < 32) {
+        t[i] = src[i];
+        i = i + 1;
+    };
+    return t;
+};
+
+fun bech32_dec_table(): arr[u8, 256] = {
+    var[mut] t: arr[u8, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        t[i] = 255;
+        i = i + 1;
+    };
+    var enc: arr[u8, 32] = bech32_enc_table();
+    i = 0;
+    loop (i < 32) {
+        var c: int = .widen(enc[i]);
+        var val: u8 = .narrow(i) || 0;
+        t[c] = val;
+        if (c >= 97 and c <= 122) {
+            t[c - 32] = val;
+        };
+        i = i + 1;
+    };
+    return t;
+};
+
+fun variant_const(v[bor]: Bech32Variant): int = {
+    when(v) {
+        is(Bech32Variant::Bech32) { return BECH32_CONST; }
+        is(Bech32Variant::Bech32m) { return BECH32M_CONST; }
+    };
+};
+
+fun polymod_step(chk: int, v: int): int = {
+    var b: int = .shr(chk, 25);
+    var[mut] c: int = .bit_xor(.shl(.bit_and(chk, 0x1ffffff), 5), v);
+    if (.bit_and(b, 1) != 0) { c = .bit_xor(c, 0x3b6a57b2); };
+    if (.bit_and(b, 2) != 0) { c = .bit_xor(c, 0x26508e6d); };
+    if (.bit_and(b, 4) != 0) { c = .bit_xor(c, 0x1ea119fa); };
+    if (.bit_and(b, 8) != 0) { c = .bit_xor(c, 0x3d4233dd); };
+    if (.bit_and(b, 16) != 0) { c = .bit_xor(c, 0x2a1462b3); };
+    return c;
+};
+
+fun polymod_hrp_and_data(hrp_low[bor]: vec[u8], data[bor]: vec[u8]): int = {
+    var[mut] chk: int = 1;
+    var hn: int = .len(hrp_low);
+    var[mut] i: int = 0;
+    loop (i < hn) {
+        chk = polymod_step(chk, .shr(from_u8(hrp_low[i]), 5));
+        i = i + 1;
+    };
+    chk = polymod_step(chk, 0);
+    i = 0;
+    loop (i < hn) {
+        chk = polymod_step(chk, .bit_and(from_u8(hrp_low[i]), 31));
+        i = i + 1;
+    };
+    var dn: int = .len(data);
+    i = 0;
+    loop (i < dn) {
+        chk = polymod_step(chk, from_u8(data[i]));
+        i = i + 1;
+    };
+    return chk;
+};
+
+fun[exp] encode_limit(
+    hrp: str,
+    data5[bor]: vec[u8],
+    variant: Bech32Variant,
+    max_len: int,
+): str / CodeError = {
+    var hraw: vec[u8] = .str_bytes(hrp);
+    var hn: int = .len(hraw);
+    if (hn < 1 or hn > 83) {
+        report err_new(CodeErrorKind::InvalidHrp, hn, 0);
+    };
+    var[mut] has_lo: bol = false;
+    var[mut] has_hi: bol = false;
+    var[mut] hlow: vec[u8] = {};
+    hlow.reserve(hn);
+    var[mut] i: int = 0;
+    loop (i < hn) {
+        var c: int = from_u8(hraw[i]);
+        if (c < 33 or c > 126) {
+            report err_new(CodeErrorKind::InvalidHrp, i, hraw[i]);
+        };
+        if (c >= 65 and c <= 90) {
+            has_hi = true;
+            hlow.push(to_u8(c + 32));
+        } else {
+            if (c >= 97 and c <= 122) { has_lo = true; };
+            hlow.push(hraw[i]);
+        };
+        i = i + 1;
+    };
+    if (has_lo and has_hi) {
+        report err_new(CodeErrorKind::NonCanonical, 0, hraw[0]);
+    };
+    var dn: int = .len(data5);
+    var total_len: int = hn + 1 + dn + 6;
+    if (total_len > max_len) {
+        report err_new(CodeErrorKind::InvalidLength, total_len, 0);
+    };
+    i = 0;
+    loop (i < dn) {
+        if (from_u8(data5[i]) >= 32) {
+            report err_new(CodeErrorKind::InvalidByte, i, data5[i]);
+        };
+        i = i + 1;
+    };
+
+    var[mut] chk: int = polymod_hrp_and_data([bor]hlow, data5);
+    i = 0;
+    loop (i < 6) {
+        chk = polymod_step(chk, 0);
+        i = i + 1;
+    };
+    var pm: int = .bit_xor(chk, variant_const([bor]variant));
+    var enc: arr[u8, 32] = bech32_enc_table();
+
+    var[mut] out: vec[u8] = {};
+    out.reserve(total_len);
+    i = 0;
+    loop (i < hn) {
+        out.push(hlow[i]);
+        i = i + 1;
+    };
+    out.push(49);
+    i = 0;
+    loop (i < dn) {
+        out.push(enc[from_u8(data5[i])]);
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < 6) {
+        var idx: int = .bit_and(.shr(pm, 5 * (5 - i)), 31);
+        out.push(enc[idx]);
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] encode(hrp: str, data5[bor]: vec[u8], variant: Bech32Variant): str / CodeError = {
+    return encode_limit(hrp, data5, variant, STANDARD_MAX_LEN) || report;
+};
+
+fun[exp] decode_limit(text: str, max_len: int): Bech32Decoded / CodeError = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var[mut] sep: int = 0 - 1;
+    var[mut] has_lo: bol = false;
+    var[mut] has_hi: bol = false;
+    var[mut] mix_off: int = 0;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var c: int = from_u8(raw[i]);
+        if (c == 49) { sep = i; };
+        if (c >= 97 and c <= 122) {
+            if (has_hi and not has_lo) { mix_off = i; };
+            has_lo = true;
+        } else if (c >= 65 and c <= 90) {
+            if (has_lo and not has_hi) { mix_off = i; };
+            has_hi = true;
+        };
+        i = i + 1;
+    };
+    if (sep < 1 or sep > 83) {
+        var err_off: int = 0;
+        if (sep > 0) {
+            report err_new(CodeErrorKind::InvalidHrp, sep, raw[sep]);
+        };
+        report err_new(CodeErrorKind::InvalidHrp, err_off, 0);
+    };
+    var[mut] hlow: vec[u8] = {};
+    hlow.reserve(sep);
+    i = 0;
+    loop (i < sep) {
+        var c: int = from_u8(raw[i]);
+        if (c < 33 or c > 126) {
+            report err_new(CodeErrorKind::InvalidHrp, i, raw[i]);
+        };
+        if (c >= 65 and c <= 90) {
+            hlow.push(to_u8(c + 32));
+        } else {
+            hlow.push(raw[i]);
+        };
+        i = i + 1;
+    };
+    if (n > max_len or n - sep - 1 < 6) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    if (has_lo and has_hi) {
+        report err_new(CodeErrorKind::NonCanonical, mix_off, raw[mix_off]);
+    };
+
+    var lut: arr[u8, 256] = bech32_dec_table();
+    var data_total: int = n - sep - 1;
+    var[mut] full_data: vec[u8] = {};
+    full_data.reserve(data_total);
+    i = sep + 1;
+    loop (i < n) {
+        var b: u8 = raw[i];
+        var v: u8 = lut[from_u8(b)];
+        if (v == 255) {
+            report err_new(CodeErrorKind::InvalidByte, i, b);
+        };
+        full_data.push(v);
+        i = i + 1;
+    };
+
+    var residue: int = polymod_hrp_and_data([bor]hlow, [bor]full_data);
+    var[mut] variant: Bech32Variant = Bech32Variant::Bech32;
+    if (residue == BECH32_CONST) {
+        variant = Bech32Variant::Bech32;
+    } else if (residue == BECH32M_CONST) {
+        variant = Bech32Variant::Bech32m;
+    } else {
+        report err_new(CodeErrorKind::InvalidChecksum, n - 6, raw[n - 6]);
+    };
+
+    var payload_len: int = data_total - 6;
+    var[mut] payload: vec[u8] = {};
+    payload.reserve(payload_len);
+    i = 0;
+    loop (i < payload_len) {
+        payload.push(full_data[i]);
+        i = i + 1;
+    };
+    return { hrp = .str_from_bytes(hlow), data = [mov]payload, variant = variant };
+};
+
+fun[exp] decode(text: str): Bech32Decoded / CodeError = {
+    return decode_limit(text, STANDARD_MAX_LEN) || report;
+};
+
+fun[exp] convert_bits(
+    src[bor]: vec[u8],
+    from_bits: int,
+    to_bits: int,
+    pad: bol,
+): vec[u8] / CodeError = {
+    if (from_bits < 1 or from_bits > 8 or to_bits < 1 or to_bits > 8) {
+        report err_new(CodeErrorKind::InvalidLength, 0, 0);
+    };
+    var max_in: int = .shl(1, from_bits) - 1;
+    var maxv: int = .shl(1, to_bits) - 1;
+    var n: int = .len(src);
+    var[mut] out: vec[u8] = {};
+    out.reserve(((n * from_bits) + to_bits - 1) / to_bits);
+    var[mut] acc: int = 0;
+    var[mut] bits: int = 0;
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var v: int = from_u8(src[i]);
+        if (v > max_in) {
+            report err_new(CodeErrorKind::InvalidByte, i, src[i]);
+        };
+        acc = .bit_or(.shl(acc, from_bits), v);
+        bits = bits + from_bits;
+        loop (bits >= to_bits) {
+            bits = bits - to_bits;
+            out.push(to_u8(.bit_and(.shr(acc, bits), maxv)));
+        };
+        i = i + 1;
+    };
+    if (pad) {
+        if (bits > 0) {
+            out.push(to_u8(.bit_and(.shl(acc, to_bits - bits), maxv)));
+        };
+    } else {
+        if (bits >= from_bits) {
+            report err_new(CodeErrorKind::NonCanonical, n, 0);
+        };
+        if (bits > 0 and .bit_and(.shl(acc, to_bits - bits), maxv) != 0) {
+            report err_new(CodeErrorKind::NonCanonical, n, 0);
+        };
+    };
+    return out;
+};
+
+fun[exp] encode_bytes(hrp: str, raw8[bor]: vec[u8], variant: Bech32Variant): str / CodeError = {
+    var data5: vec[u8] = convert_bits(raw8, 8, 5, true) || report;
+    return encode(hrp, [bor]data5, variant) || report;
+};
+
+fun[exp] decode_bytes(text: str): Bech32Decoded / CodeError = {
+    var dec: Bech32Decoded = decode(text) || report;
+    var raw8: vec[u8] = convert_bits([bor]dec.data, 5, 8, false) || report;
+    return { hrp = dec.hrp, data = [mov]raw8, variant = dec.variant };
+};
+
+fun[exp] validate(text: str): bol = {
+    return not check(decode(text));
+};

@@ -1,0 +1,227 @@
+// RFC 3986 and WHATWG percent-encoding sets, strict and lossy decoders.
+
+use std: pkg = {"std"};
+
+fun is_alnum(c: int): bol = {
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122);
+};
+
+fun is_unreserved(c: int): bol = {
+    return is_alnum(c) or c == 45 or c == 46 or c == 95 or c == 126;
+};
+
+fun is_sub_delim(c: int): bol = {
+    return c == 33 or c == 36 or c == 38 or c == 39 or c == 40 or c == 41
+    or c == 42 or c == 43 or c == 44 or c == 59 or c == 61;
+};
+
+fun is_safe_byte(c: int, set[bor]: PercentSet): bol = {
+    when(set) {
+        is(PercentSet::Unreserved) { return is_unreserved(c); }
+        is(PercentSet::Path) { return is_unreserved(c) or is_sub_delim(c) or c == 58 or c == 64 or c == 47; }
+        is(PercentSet::PathSegment) { return is_unreserved(c) or is_sub_delim(c) or c == 58 or c == 64; }
+        is(PercentSet::Query) { return is_unreserved(c) or is_sub_delim(c) or c == 58 or c == 64 or c == 47 or c == 63; }
+        is(PercentSet::Form) { return is_alnum(c) or c == 45 or c == 46 or c == 95 or c == 42; }
+        is(PercentSet::UserInfo) { return is_unreserved(c) or is_sub_delim(c) or c == 58; }
+        is(PercentSet::Component) {
+            return is_alnum(c) or c == 45 or c == 95 or c == 46 or c == 33 or c == 126
+            or c == 42 or c == 39 or c == 40 or c == 41;
+        }
+    };
+};
+
+fun is_form_set(set[bor]: PercentSet): bol = {
+    when(set) {
+        is(PercentSet::Form) { return true; }
+        is(PercentSet::Unreserved) { return false; }
+        is(PercentSet::Path) { return false; }
+        is(PercentSet::PathSegment) { return false; }
+        is(PercentSet::Query) { return false; }
+        is(PercentSet::UserInfo) { return false; }
+        is(PercentSet::Component) { return false; }
+    };
+};
+
+fun hex_upper_digit(n: int): u8 = {
+    if (n < 10) { return to_u8(48 + n); };
+    return to_u8(55 + n);
+};
+
+fun hex_nibble_val(b: u8): int = {
+    var c: int = from_u8(b);
+    if (c >= 48 and c <= 57) { return c - 48; };
+    if (c >= 65 and c <= 70) { return c - 55; };
+    if (c >= 97 and c <= 102) { return c - 87; };
+    return 0 - 1;
+};
+
+pro[exp] encode_into(out[mut, bor]: vec[u8], data[bor]: vec[u8], set: PercentSet): non = {
+    var n: int = .len(data);
+    var form: bol = is_form_set([bor]set);
+    out.reserve(.len(out) + n);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: u8 = data[i];
+        var c: int = from_u8(b);
+        if (form and c == 32) {
+            out.push(43);
+        } else if (is_safe_byte(c, [bor]set)) {
+            out.push(b);
+        } else {
+            out.push(37);
+            out.push(hex_upper_digit(.bit_and(.shr(c, 4), 15)));
+            out.push(hex_upper_digit(.bit_and(c, 15)));
+        };
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] decode_into(
+    out[mut, bor]: vec[u8],
+    src[bor]: vec[u8],
+    form_plus: bol,
+    strict: bol,
+): int / CodeError = {
+    var saved_len: int = .len(out);
+    var n: int = .len(src);
+    out.reserve(saved_len + n);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: u8 = src[i];
+        if (form_plus and b == 43) {
+            out.push(32);
+            i = i + 1;
+        } else if (b == 37) {
+            if (i + 2 >= n) {
+                if (strict) {
+                    rollback_vec(out, saved_len);
+                    report err_new(CodeErrorKind::UnexpectedEof, i, b);
+                };
+                out.push(37);
+                i = i + 1;
+            } else {
+                var hi: int = hex_nibble_val(src[i + 1]);
+                var lo: int = hex_nibble_val(src[i + 2]);
+                if (hi < 0) {
+                    if (strict) {
+                        rollback_vec(out, saved_len);
+                        report err_new(CodeErrorKind::InvalidByte, i + 1, src[i + 1]);
+                    };
+                    out.push(37);
+                    i = i + 1;
+                } else if (lo < 0) {
+                    if (strict) {
+                        rollback_vec(out, saved_len);
+                        report err_new(CodeErrorKind::InvalidByte, i + 2, src[i + 2]);
+                    };
+                    out.push(37);
+                    i = i + 1;
+                } else {
+                    out.push(to_u8(.shl(hi, 4) + lo));
+                    i = i + 3;
+                };
+            };
+        } else {
+            out.push(b);
+            i = i + 1;
+        };
+    };
+    return .len(out) - saved_len;
+};
+
+fun[exp] encode_bytes(data[bor]: vec[u8], set: PercentSet): str = {
+    var n: int = .len(data);
+    var form: bol = is_form_set([bor]set);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: u8 = data[i];
+        var c: int = from_u8(b);
+        if (form and c == 32) {
+            out.push(43);
+        } else if (is_safe_byte(c, [bor]set)) {
+            out.push(b);
+        } else {
+            out.push(37);
+            out.push(hex_upper_digit(.bit_and(.shr(c, 4), 15)));
+            out.push(hex_upper_digit(.bit_and(c, 15)));
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] encode(text: str, set: PercentSet): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    return encode_bytes([bor]raw, set);
+};
+
+fun decode_pure(src[bor]: vec[u8], form_plus: bol, strict: bol): vec[u8] / CodeError = {
+    var n: int = .len(src);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: u8 = src[i];
+        if (form_plus and b == 43) {
+            out.push(32);
+            i = i + 1;
+        } else if (b == 37) {
+            if (i + 2 >= n) {
+                if (strict) {
+                    report err_new(CodeErrorKind::UnexpectedEof, i, b);
+                };
+                out.push(37);
+                i = i + 1;
+            } else {
+                var hi: int = hex_nibble_val(src[i + 1]);
+                var lo: int = hex_nibble_val(src[i + 2]);
+                if (hi < 0) {
+                    if (strict) {
+                        report err_new(CodeErrorKind::InvalidByte, i + 1, src[i + 1]);
+                    };
+                    out.push(37);
+                    i = i + 1;
+                } else if (lo < 0) {
+                    if (strict) {
+                        report err_new(CodeErrorKind::InvalidByte, i + 2, src[i + 2]);
+                    };
+                    out.push(37);
+                    i = i + 1;
+                } else {
+                    out.push(to_u8(.shl(hi, 4) + lo));
+                    i = i + 3;
+                };
+            };
+        } else {
+            out.push(b);
+            i = i + 1;
+        };
+    };
+    return out;
+};
+
+fun[exp] decode_bytes(text: str): vec[u8] / CodeError = {
+    var raw: vec[u8] = .str_bytes(text);
+    return decode_pure([bor]raw, false, true) || report;
+};
+
+fun[exp] decode(text: str): str / CodeError = {
+    var out: vec[u8] = decode_bytes(text) || report;
+    return .str_from_bytes(out);
+};
+
+fun[exp] decode_form(text: str): str / CodeError = {
+    var raw: vec[u8] = .str_bytes(text);
+    var out: vec[u8] = decode_pure([bor]raw, true, true) || report;
+    return .str_from_bytes(out);
+};
+
+fun[exp] decode_lossy(text: str): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    var empty: vec[u8] = {};
+    var out: vec[u8] = decode_pure([bor]raw, false, false) || [cln]empty;
+    return .str_from_bytes(out);
+};

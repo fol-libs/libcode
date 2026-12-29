@@ -19,6 +19,9 @@ pro[] main(): int = {
     bad = bad + run_base58_tests();
     bad = bad + run_base85_tests();
     bad = bad + run_multibase_tests();
+    bad = bad + run_bech32_tests();
+    bad = bad + run_punycode_tests();
+    bad = bad + run_percent_tests();
     std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
     return bad;
 };

@@ -1,0 +1,75 @@
+// Phase 4 tests: RFC 3986 percent-encoding sets, UTF-8, form '+', strict/lossy decode, and rollback.
+
+pro[] run_percent_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // All 7 PercentSets
+    bad = bad + expect_true(
+        "percent Unreserved",
+        libcode::percent::encode("a-b.c_d~ /?&=:@!", libcode::PercentSet::Unreserved) == "a-b.c_d~%20%2F%3F%26%3D%3A%40%21",
+    );
+    bad = bad + expect_true(
+        "percent Path preserves slash and pchar",
+        libcode::percent::encode("/home/user/my file?a=1#h", libcode::PercentSet::Path) == "/home/user/my%20file%3Fa=1%23h",
+    );
+    bad = bad + expect_true(
+        "percent PathSegment encodes slash",
+        libcode::percent::encode("a/b:c@d", libcode::PercentSet::PathSegment) == "a%2Fb:c@d",
+    );
+    bad = bad + expect_true(
+        "percent Query preserves ? and /",
+        libcode::percent::encode("a/b?c=1&d=two words#f", libcode::PercentSet::Query) == "a/b?c=1&d=two%20words%23f",
+    );
+    bad = bad + expect_true(
+        "percent Form encodes space as +",
+        libcode::percent::encode("hello world! a+b=c*d", libcode::PercentSet::Form) == "hello+world%21+a%2Bb%3Dc*d",
+    );
+    bad = bad + expect_true(
+        "percent UserInfo preserves : and encodes @ /",
+        libcode::percent::encode("user:p@ss/1", libcode::PercentSet::UserInfo) == "user:p%40ss%2F1",
+    );
+    bad = bad + expect_true(
+        "percent Component encodes / ? : @ & =",
+        libcode::percent::encode("a_b-c.d!~*'()/?:@&=", libcode::PercentSet::Component) == "a_b-c.d!~*'()%2F%3F%3A%40%26%3D",
+    );
+
+    // Multi-byte UTF-8 and strict decode
+    bad = bad + expect_true("percent UTF-8 cafe", libcode::percent::encode("café", libcode::PercentSet::Unreserved) == "caf%C3%A9");
+    bad = bad + expect_true("percent decode cafe", (libcode::percent::decode("caf%c3%A9") || "") == "café");
+    bad = bad + expect_true("percent decode_form +->space", (libcode::percent::decode_form("hello+world%21") || "") == "hello world!");
+
+    // Truncated escape (%2 -> UnexpectedEof) and invalid hex (%ZZ -> InvalidByte at exact offset)
+    var[mut] eof_ok: bol = false;
+    var _eof: str = libcode::percent::decode("ab%2") || on(e) {
+        eof_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::UnexpectedEof) and e.offset == 2;
+        ""
+    };
+    bad = bad + expect_true("percent truncated %2 -> UnexpectedEof", eof_ok);
+
+    var[mut] badhex_ok: bol = false;
+    var _badhex: str = libcode::percent::decode("ab%ZZ") || on(e) {
+        badhex_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte)
+        and e.offset == 3
+        and e.byte_val == 90;
+        ""
+    };
+    bad = bad + expect_true("percent %ZZ -> InvalidByte at offset 3", badhex_ok);
+
+    // Lossy decode preserves malformed % literally
+    bad = bad + expect_true("percent decode_lossy preserves 100% ok", libcode::percent::decode_lossy("100% ok %20 %2") == "100% ok   %2");
+
+    // Zero-alloc encode_into and decode_into with transactional rollback
+    var[mut] enc_buf: vec[u8] = { 91 };
+    var path_in: vec[u8] = .str_bytes("/a b/c");
+    libcode::percent::encode_into([mut, bor]enc_buf, [bor]path_in, libcode::PercentSet::Path);
+    enc_buf.push(93);
+    bad = bad + expect_true("percent encode_into", .str_from_bytes(enc_buf) == "[/a%20b/c]");
+
+    var[mut] rb_buf: vec[u8] = { 222, 173 };
+    var bad_src: vec[u8] = .str_bytes("ok%20%ZZ");
+    var rb_fail: bol = check(libcode::percent::decode_into([mut, bor]rb_buf, [bor]bad_src, false, true));
+    var sentinel: vec[u8] = { 222, 173 };
+    bad = bad + expect_true("percent decode_into rollback", rb_fail and libcode::bytes_eq([bor]rb_buf, [bor]sentinel));
+
+    return bad;
+};

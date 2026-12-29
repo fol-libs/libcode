@@ -1,0 +1,50 @@
+// Phase 4 tests: RFC 3492 Punycode multilingual vectors, xn-- labels, domains, emoji, and overflow.
+
+pro[] test_puny_pair(label: str, uni: str, ascii_puny: str): int = {
+    var enc: str = libcode::punycode::encode(uni) || "ERR";
+    var dec: str = libcode::punycode::decode(ascii_puny) || "ERR";
+    return expect_true(label, enc == ascii_puny and dec == uni);
+};
+
+pro[] run_punycode_tests(): int = {
+    var[mut] bad: int = 0;
+
+    // RFC 3492 Section 7.1 multilingual vectors
+    bad = bad + test_puny_pair("puny German buecher", "bücher", "bcher-kva");
+    bad = bad + test_puny_pair("puny Japanese", "3年B組金八先生", "3B-ww4c5e180e575a65lsy2b");
+    bad = bad + test_puny_pair("puny Russian", "почемужеонинеговорятпорусски", "b1abfaaepdrnnbgefbadotcwatmq2g4l");
+    bad = bad + test_puny_pair("puny Chinese", "他们为什么不说中文", "ihqwcrb4cv8a8dqg056pqjye");
+    bad = bad + test_puny_pair("puny pure ASCII with hyphen", "a-b-c", "a-b-c-");
+    bad = bad + test_puny_pair("puny empty", "", "");
+
+    // Supplementary-plane emoji codepoint roundtrip
+    var emoji: str = "🚀rust";
+    var emoji_enc: str = libcode::punycode::encode(emoji) || "";
+    var emoji_dec: str = libcode::punycode::decode(emoji_enc) || "";
+    bad = bad + expect_true("puny emoji roundtrip", emoji_dec == emoji and .len(emoji_enc) > 4);
+
+    // ACE label & full domain helpers
+    var lbl_ascii: str = libcode::punycode::encode_label("example") || "";
+    var lbl_uni: str = libcode::punycode::encode_label("münchen") || "";
+    bad = bad + expect_true("puny encode_label ascii unchanged", lbl_ascii == "example");
+    bad = bad + expect_true("puny encode_label non-ascii xn--", lbl_uni == "xn--mnchen-3ya");
+    bad = bad + expect_true("puny decode_label case-insensitive XN--", (libcode::punycode::decode_label("XN--mnchen-3ya") || "") == "münchen");
+
+    var dom_enc: str = libcode::punycode::encode_domain("münchen.de") || "";
+    var dom_dec: str = libcode::punycode::decode_domain("xn--mnchen-3ya.de") || "";
+    bad = bad + expect_true("puny domain encode", dom_enc == "xn--mnchen-3ya.de");
+    bad = bad + expect_true("puny domain decode", dom_dec == "münchen.de");
+    bad = bad + expect_true("puny domain trailing dot", (libcode::punycode::encode_domain("bücher.de.") || "") == "xn--bcher-kva.de.");
+
+    // Error handling: invalid digit, truncated variable-length int, overflow
+    bad = bad + expect_true("puny invalid char rejected", check(libcode::punycode::decode("abc-!@#")));
+    bad = bad + expect_true("puny truncated delta rejected", check(libcode::punycode::decode("abc-z")));
+    var[mut] ovf_ok: bol = false;
+    var _ovf: str = libcode::punycode::decode("9999999999a") || on(e) {
+        ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow);
+        ""
+    };
+    bad = bad + expect_true("puny overflow rejected", ovf_ok);
+
+    return bad;
+};

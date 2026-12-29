@@ -1,0 +1,127 @@
+// Phase 4 tests: BIP-173 Bech32, BIP-350 Bech32m, invalid corpus, and 5<->8-bit convert_bits.
+
+fun b32_variant_tag(v[bor]: libcode::Bech32Variant): int = {
+    when(v) {
+        is(libcode::Bech32Variant::Bech32) { return 0; }
+        is(libcode::Bech32Variant::Bech32m) { return 1; }
+    };
+};
+
+pro[] test_bech32_valid(label: str, input: str, want_var: libcode::Bech32Variant): int = {
+    var dec: libcode::Bech32Decoded = libcode::bech32::decode(input) || on(_e) {
+        return expect_true(label, false);
+    };
+    var hrp_val: str = [cln]dec.hrp;
+    var var_val: libcode::Bech32Variant = dec.variant;
+    var reenc: str = libcode::bech32::encode(hrp_val, [bor]dec.data, var_val) || "";
+    var ok: bol = b32_variant_tag([bor]var_val) == b32_variant_tag([bor]want_var)
+    and reenc == std::strn::to_lower(input)
+    and libcode::bech32::validate(input);
+    return expect_true(label, ok);
+};
+
+pro[] test_bech32_invalid(label: str, input: str, want_kind: libcode::CodeErrorKind): int = {
+    var _dec: libcode::Bech32Decoded = libcode::bech32::decode(input) || on(e) {
+        return expect_true(label, libcode::err_kind_eq([bor]e.kind, [bor]want_kind));
+    };
+    return expect_true(label, false);
+};
+
+pro[] run_bech32_tests(): int = {
+    var[mut] bad: int = 0;
+    var empty: vec[u8] = {};
+
+    // All 7 BIP-173 valid Bech32 vectors
+    bad = bad + test_bech32_valid("bip173 A12UEL5L", "A12UEL5L", libcode::Bech32Variant::Bech32);
+    bad = bad + test_bech32_valid("bip173 a12uel5l", "a12uel5l", libcode::Bech32Variant::Bech32);
+    bad = bad + test_bech32_valid(
+        "bip173 90-char max",
+        "an83characterlonghumanreadablepartthatcontainsthenumber1andtheexcludedcharactersbio1tt5tgs",
+        libcode::Bech32Variant::Bech32,
+    );
+    bad = bad + test_bech32_valid(
+        "bip173 abcdef",
+        "abcdef1qpzry9x8gf2tvdw0s3jn54khce6mua7lmqqqxw",
+        libcode::Bech32Variant::Bech32,
+    );
+    bad = bad + test_bech32_valid(
+        "bip173 11qqq",
+        "11qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqc8247j",
+        libcode::Bech32Variant::Bech32,
+    );
+    bad = bad + test_bech32_valid(
+        "bip173 split",
+        "split1checkupstagehandshakeupstreamerranterredcaperred2y9e3w",
+        libcode::Bech32Variant::Bech32,
+    );
+    bad = bad + test_bech32_valid("bip173 ?1ezyfcl", "?1ezyfcl", libcode::Bech32Variant::Bech32);
+
+    // All 7 BIP-350 valid Bech32m vectors
+    bad = bad + test_bech32_valid("bip350 A1LQFN3A", "A1LQFN3A", libcode::Bech32Variant::Bech32m);
+    bad = bad + test_bech32_valid("bip350 a1lqfn3a", "a1lqfn3a", libcode::Bech32Variant::Bech32m);
+    bad = bad + test_bech32_valid(
+        "bip350 90-char max",
+        "an83characterlonghumanreadablepartthatcontainsthetheexcludedcharactersbioandnumber11sg7hg6",
+        libcode::Bech32Variant::Bech32m,
+    );
+    bad = bad + test_bech32_valid(
+        "bip350 abcdef",
+        "abcdef1l7aum6echk45nj3s0wdvt2fg8x9yrzpqzd3ryx",
+        libcode::Bech32Variant::Bech32m,
+    );
+    bad = bad + test_bech32_valid(
+        "bip350 11lll",
+        "11llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllludsr8",
+        libcode::Bech32Variant::Bech32m,
+    );
+    bad = bad + test_bech32_valid(
+        "bip350 split",
+        "split1checkupstagehandshakeupstreamerranterredcaperredlc445v",
+        libcode::Bech32Variant::Bech32m,
+    );
+    bad = bad + test_bech32_valid("bip350 ?1v759aa", "?1v759aa", libcode::Bech32Variant::Bech32m);
+
+    // Invalid BIP-173 / BIP-350 vectors
+    var hrp_space: vec[u8] = { 32, 49, 110, 119, 108, 100, 110, 53 };
+    bad = bad + test_bech32_invalid("bech32 HRP 0x20", .str_from_bytes(hrp_space), libcode::CodeErrorKind::InvalidHrp);
+    var hrp_del: vec[u8] = { 127, 49, 97, 120, 107, 119, 114, 120 };
+    bad = bad + test_bech32_invalid("bech32 HRP 0x7F", .str_from_bytes(hrp_del), libcode::CodeErrorKind::InvalidHrp);
+    bad = bad + test_bech32_invalid(
+        "bech32 len 91 > 90",
+        "an84characterslonghumanreadablepartthatcontainsthenumber1andtheexcludedcharactersbio1569pvx",
+        libcode::CodeErrorKind::InvalidHrp,
+    );
+    bad = bad + test_bech32_invalid(
+        "bech32 total len 91 with 83-char HRP",
+        "an83characterlonghumanreadablepartthatcontainsthenumber1andtheexcludedcharactersbio1qtt5tgs",
+        libcode::CodeErrorKind::InvalidLength,
+    );
+    bad = bad + test_bech32_invalid("bech32 no separator", "pzry9x0s0muk", libcode::CodeErrorKind::InvalidHrp);
+    bad = bad + test_bech32_invalid("bech32 empty HRP", "1pzry9x0s0muk", libcode::CodeErrorKind::InvalidHrp);
+    bad = bad + test_bech32_invalid("bech32 invalid data char b", "x1b4n0q5v", libcode::CodeErrorKind::InvalidByte);
+    bad = bad + test_bech32_invalid("bech32 checksum < 6", "li1dgmt3", libcode::CodeErrorKind::InvalidLength);
+    bad = bad + test_bech32_invalid("bech32 mixed case", "a12UEL5l", libcode::CodeErrorKind::NonCanonical);
+    bad = bad + test_bech32_invalid("bech32 single-char flip", "a12uel5m", libcode::CodeErrorKind::InvalidChecksum);
+
+    // 5<->8-bit convert_bits and encode_bytes / decode_bytes
+    var raw_payload: vec[u8] = { 0, 20, 117, 30, 118, 232, 25, 145, 150, 212, 84, 148, 28, 69, 209, 179, 163, 35, 241, 67 };
+    var enc_b: str = libcode::bech32::encode_bytes("bc", [bor]raw_payload, libcode::Bech32Variant::Bech32m) || "";
+    var dec_b: libcode::Bech32Decoded = libcode::bech32::decode_bytes(enc_b) || on(_e) {
+        return bad + expect_true("bech32 encode_bytes/decode_bytes", false);
+    };
+    bad = bad + expect_true(
+        "bech32 encode_bytes/decode_bytes roundtrip",
+        dec_b.hrp == "bc" and libcode::bytes_eq([bor]raw_payload, [bor]dec_b.data),
+    );
+
+    // Non-zero trailing padding bits rejected in convert_bits(5->8, pad=false)
+    var bad_pad5: vec[u8] = { 31, 31 };
+    var[mut] pad_nc_ok: bol = false;
+    var _bp: vec[u8] = libcode::bech32::convert_bits([bor]bad_pad5, 5, 8, false) || on(e) {
+        pad_nc_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::NonCanonical);
+        [cln]empty
+    };
+    bad = bad + expect_true("bech32 convert_bits non-zero pad -> NonCanonical", pad_nc_ok);
+
+    return bad;
+};

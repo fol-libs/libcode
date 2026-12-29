@@ -7,6 +7,9 @@ use[exp] base64: loc = {"base64"};
 use[exp] base32: loc = {"base32"};
 use[exp] base58: loc = {"base58"};
 use[exp] base85: loc = {"base85"};
+use[exp] bech32: loc = {"bech32"};
+use[exp] punycode: loc = {"punycode"};
+use[exp] percent: loc = {"percent"};
 use[exp] multibase: loc = {"multibase"};
 
 con[exp] VERSION: str = "0.1.0";
