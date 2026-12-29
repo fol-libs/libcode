@@ -1,6 +1,10 @@
 // RFC 9562 UUID (Nil/Max/Namespaces, v4, v5 SHA-1, v7 monotonic, parse/format) and bit-mask proofs.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
+
+con UUID_MAX_MS: u64 = 281474976710655;
+con URN_UUID_PREFIX: str = "urn:uuid:";
 
 fun set_version_byte(b: u8, ver: u8): u8 = {
     return (b % 16) + ((ver % 16) * 16);
@@ -93,7 +97,7 @@ fun[exp] v5(ns: Uuid, name[bor]: vec[u8]): Uuid = {
         msg.push(name[i]);
         i = i + 1;
     };
-    var digest: arr[u8, 20] = sha1_bytes([bor]msg);
+    var digest: arr[u8, 20] = detail::sha1_bytes([bor]msg);
     var[mut] b: arr[u8, 16];
     i = 0;
     loop (i < 16) {
@@ -121,7 +125,10 @@ fun u64_byte_be(v: u64, shift_bytes: int): u8 = {
     return .narrow(b_u64) || 0;
 };
 
-fun[exp] v7_from_parts(unix_ms: u64, rand10: arr[u8, 10]): Uuid = {
+fun[exp] v7_from_parts(unix_ms: u64, rand10: arr[u8, 10]): Uuid / CodeError = {
+    if (unix_ms > UUID_MAX_MS) {
+        report err_new(CodeErrorKind::Overflow, 0, 0);
+    };
     var[mut] b: arr[u8, 16];
     b[0] = u64_byte_be(unix_ms, 5);
     b[1] = u64_byte_be(unix_ms, 4);
@@ -154,40 +161,48 @@ pro[exp] v7(): Uuid = {
         r10[i] = rnd[i];
         i = i + 1;
     };
-    return v7_from_parts(ms, r10);
+    var fallback: Uuid = { bytes = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+    return v7_from_parts(ms, r10) || fallback;
 };
 
 fun[exp] v7_clock_new(): UuidV7Clock = {
-    return { last_ms = 0, seq = 0 };
+    return { last_ms = 0, seq = 0, initialized = false };
 };
 
 pro[exp] v7_monotonic_at(
     clk[mut, bor]: UuidV7Clock,
     unix_ms: u64,
     rand10: arr[u8, 10],
-): Uuid = {
-    if (unix_ms > clk.last_ms) {
+): Uuid / CodeError = {
+    if (unix_ms > UUID_MAX_MS) {
+        report err_new(CodeErrorKind::Overflow, 0, 0);
+    };
+    if (not clk.initialized or unix_ms > clk.last_ms) {
         clk.last_ms = unix_ms;
-        var hi3: int = .bit_and(from_u8(rand10[0]), 7);
-        var lo8: int = from_u8(rand10[1]);
-        clk.seq = to_u16(.shl(hi3, 8) + lo8);
+        var hi3: int = .bit_and(detail::from_u8(rand10[0]), 7);
+        var lo8: int = detail::from_u8(rand10[1]);
+        clk.seq = detail::to_u16(.shl(hi3, 8) + lo8);
+        clk.initialized = true;
     } else {
-        var next_seq: int = from_u16(clk.seq) + 1;
+        var next_seq: int = detail::from_u16(clk.seq) + 1;
         if (next_seq > 4095) {
+            if (clk.last_ms >= UUID_MAX_MS) {
+                report err_new(CodeErrorKind::ClockOverflow, 0, 255);
+            };
             clk.last_ms = clk.last_ms + 1;
             clk.seq = 0;
         } else {
-            clk.seq = to_u16(next_seq);
+            clk.seq = detail::to_u16(next_seq);
         };
     };
-    var seq_i: int = from_u16(clk.seq);
+    var seq_i: int = detail::from_u16(clk.seq);
     var[mut] parts: arr[u8, 10] = rand10;
-    parts[0] = to_u8(.shr(seq_i, 8));
-    parts[1] = to_u8(seq_i);
-    return v7_from_parts(clk.last_ms, parts);
+    parts[0] = detail::to_u8(.shr(seq_i, 8));
+    parts[1] = detail::to_u8(seq_i);
+    return v7_from_parts(clk.last_ms, parts) || report;
 };
 
-pro[exp] v7_monotonic(clk[mut, bor]: UuidV7Clock): Uuid = {
+pro[exp] v7_monotonic(clk[mut, bor]: UuidV7Clock): Uuid / CodeError = {
     var ms: u64 = now_unix_ms_u64();
     var rnd: vec[u8] = .random_bytes(10);
     var[mut] r10: arr[u8, 10];
@@ -196,7 +211,7 @@ pro[exp] v7_monotonic(clk[mut, bor]: UuidV7Clock): Uuid = {
         r10[i] = rnd[i];
         i = i + 1;
     };
-    return v7_monotonic_at(clk, ms, r10);
+    return v7_monotonic_at(clk, ms, r10) || report;
 };
 
 fun[exp] version(u[bor]: Uuid): u8 = {
@@ -243,26 +258,24 @@ fun[exp] cmp(a[bor]: Uuid, b[bor]: Uuid): int = {
 };
 
 fun hex_val_u8(b: u8): int = {
-    var c: int = from_u8(b);
+    var c: int = detail::from_u8(b);
     if (c >= 48 and c <= 57) { return c - 48; };
     if (c >= 65 and c <= 70) { return c - 55; };
     if (c >= 97 and c <= 102) { return c - 87; };
     return 0 - 1;
 };
 
-fun has_urn_prefix(raw[bor]: vec[u8]): bol = {
-    if (.len(raw) != 45) { return false; };
-    var want: vec[u8] = .str_bytes("urn:uuid:");
+fun find_urn_mismatch(raw[bor]: vec[u8]): int = {
     var[mut] i: int = 0;
     loop (i < 9) {
-        var c: int = from_u8(raw[i]);
-        var w: int = from_u8(want[i]);
+        var c: int = detail::from_u8(raw[i]);
+        var w: int = .str_byte(URN_UUID_PREFIX, i);
         var[mut] low: int = c;
         if (c >= 65 and c <= 90) { low = c + 32; };
-        if (low != w) { return false; };
+        if (low != w) { return i; };
         i = i + 1;
     };
-    return true;
+    return 0 - 1;
 };
 
 fun parse_hex_slice(raw[bor]: vec[u8], start: int, hyphenated: bol): Uuid / CodeError = {
@@ -284,7 +297,7 @@ fun parse_hex_slice(raw[bor]: vec[u8], start: int, hyphenated: bol): Uuid / Code
         if (lo < 0) {
             report err_new(CodeErrorKind::InvalidByte, pos + 1, raw[pos + 1]);
         };
-        out[bi] = to_u8(.shl(hi, 4) + lo);
+        out[bi] = detail::to_u8(.shl(hi, 4) + lo);
         pos = pos + 2;
         bi = bi + 1;
     };
@@ -310,8 +323,9 @@ fun[exp] parse(text: str): Uuid / CodeError = {
         return parse_hex_slice([bor]raw, 1, true) || report;
     };
     if (n == 45) {
-        if (not has_urn_prefix([bor]raw)) {
-            report err_new(CodeErrorKind::InvalidByte, 0, raw[0]);
+        var mis: int = find_urn_mismatch([bor]raw);
+        if (mis >= 0) {
+            report err_new(CodeErrorKind::InvalidByte, mis, raw[mis]);
         };
         return parse_hex_slice([bor]raw, 9, true) || report;
     };
@@ -319,9 +333,9 @@ fun[exp] parse(text: str): Uuid / CodeError = {
 };
 
 fun hex_char(n: int, upper: bol): u8 = {
-    if (n < 10) { return to_u8(48 + n); };
-    if (upper) { return to_u8(55 + n); };
-    return to_u8(87 + n);
+    if (n < 10) { return detail::to_u8(48 + n); };
+    if (upper) { return detail::to_u8(55 + n); };
+    return detail::to_u8(87 + n);
 };
 
 fun format_uuid_impl(u[bor]: Uuid, hyphenated: bol, upper: bol): str = {
@@ -332,7 +346,7 @@ fun format_uuid_impl(u[bor]: Uuid, hyphenated: bol, upper: bol): str = {
         if (hyphenated and (i == 4 or i == 6 or i == 8 or i == 10)) {
             out.push(45);
         };
-        var v: int = from_u8(u.bytes[i]);
+        var v: int = detail::from_u8(u.bytes[i]);
         out.push(hex_char(.bit_and(.shr(v, 4), 15), upper));
         out.push(hex_char(.bit_and(v, 15), upper));
         i = i + 1;

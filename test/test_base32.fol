@@ -78,10 +78,10 @@ pro[] run_base32_tests(): int = {
     // Crockford aliases (O/o->0, I/i/L/l->1) and hyphen skipping
     var c_alias: vec[u8] = libcode::base32::decode_crockford("0oO1iIlL") || [cln]empty;
     var c_canon: vec[u8] = libcode::base32::decode_crockford("00011111") || [cln]empty;
-    bad = bad + expect_true("crockford 0oO1iIlL == 00011111", .len(c_alias) == 5 and libcode::bytes_eq([bor]c_alias, [bor]c_canon));
+    bad = bad + expect_true("crockford 0oO1iIlL == 00011111", .len(c_alias) == 5 and bytes_eq([bor]c_alias, [bor]c_canon));
     var c_hyph: vec[u8] = libcode::base32::decode_crockford("16J-0") || [cln]empty;
     var c_plain: vec[u8] = libcode::base32::decode_crockford("16J0") || [cln]empty;
-    bad = bad + expect_true("crockford 16J-0 == 16J0", .len(c_hyph) == 2 and libcode::bytes_eq([bor]c_hyph, [bor]c_plain));
+    bad = bad + expect_true("crockford 16J-0 == 16J0", .len(c_hyph) == 2 and bytes_eq([bor]c_hyph, [bor]c_plain));
     var c_u64_hyph: u64 = libcode::base32::decode_crockford_u64("16J-D", false) || 0;
     var c_u64_plain: u64 = libcode::base32::decode_crockford_u64("16JD", false) || 0;
     bad = bad + expect_true("crockford u64 16J-D == 16JD", c_u64_hyph == 39501 and c_u64_hyph == c_u64_plain);
@@ -133,7 +133,7 @@ pro[] run_base32_tests(): int = {
     var bad_in: vec[u8] = .str_bytes("MZXW6YTBMZ======");
     var rb_fail: bol = check(libcode::base32::decode_into([mut, bor]rb_out, [bor]bad_in, [bor]cfg_std));
     var sentinel: vec[u8] = { 222, 173 };
-    bad = bad + expect_true("b32 decode_into rollback", rb_fail and libcode::bytes_eq([bor]rb_out, [bor]sentinel));
+    bad = bad + expect_true("b32 decode_into rollback", rb_fail and bytes_eq([bor]rb_out, [bor]sentinel));
 
     // Seeded roundtrip across 0..64 bytes
     var[mut] rng: std::rand::Rng = std::rand::seeded(323232);
@@ -145,14 +145,14 @@ pro[] run_base32_tests(): int = {
         loop (j < sz) {
             var d: std::rand::Draw = std::rand::next_range(rng, 0, 256);
             rng = d.rng;
-            payload.push(libcode::to_u8(d.value));
+            payload.push(to_u8(d.value));
             j = j + 1;
         };
         var e1: str = libcode::base32::encode([bor]payload);
         var d1: vec[u8] = libcode::base32::decode(e1) || [cln]empty;
         var e2: str = libcode::base32::encode_crockford([bor]payload);
         var d2: vec[u8] = libcode::base32::decode_crockford(e2) || [cln]empty;
-        if (not libcode::bytes_eq([bor]payload, [bor]d1) or not libcode::bytes_eq([bor]payload, [bor]d2)) {
+        if (not bytes_eq([bor]payload, [bor]d1) or not bytes_eq([bor]payload, [bor]d2)) {
             fuzz_ok = false;
         };
         sz = sz + 1;

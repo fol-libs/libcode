@@ -1,5 +1,7 @@
 // Internal integer narrowing, buffer rollback, RFC 3174 SHA-1, and SHA-256 helpers.
 
+use std: pkg = {"std"};
+
 con MASK32_INT: int = 4294967295;
 
 fun[exp] to_u8(n: int): u8 = {

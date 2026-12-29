@@ -32,6 +32,27 @@ pro[] run_percent_tests(): int = {
         "percent Component encodes / ? : @ & =",
         libcode::percent::encode("a_b-c.d!~*'()/?:@&=", libcode::PercentSet::Component) == "a_b-c.d!~*'()%2F%3F%3A%40%26%3D",
     );
+    bad = bad + expect_true(
+        "percent Fragment preserves / ? @ : and encodes # space",
+        libcode::percent::encode("sec/1?q=a@b:c #top", libcode::PercentSet::Fragment) == "sec/1?q=a@b:c%20%23top",
+    );
+
+    // Custom safe-byte table encoding
+    var[mut] custom_tbl: arr[bol, 256] = libcode::percent::safe_table_for(libcode::PercentSet::Unreserved);
+    custom_tbl[47] = true;
+    bad = bad + expect_true(
+        "percent encode_custom preserves custom slash",
+        libcode::percent::encode_custom("a/b c?d", [bor]custom_tbl) == "a/b%20c%3Fd",
+    );
+    var c_in: vec[u8] = .str_bytes("x/y z");
+    bad = bad + expect_true(
+        "percent encode_custom_bytes preserves custom slash",
+        libcode::percent::encode_custom_bytes([bor]c_in, [bor]custom_tbl) == "x/y%20z",
+    );
+    var[mut] c_out: vec[u8] = { 91 };
+    libcode::percent::encode_custom_into([mut, bor]c_out, [bor]c_in, [bor]custom_tbl);
+    c_out.push(93);
+    bad = bad + expect_true("percent encode_custom_into", .str_from_bytes(c_out) == "[x/y%20z]");
 
     // Multi-byte UTF-8 and strict decode
     bad = bad + expect_true("percent UTF-8 cafe", libcode::percent::encode("café", libcode::PercentSet::Unreserved) == "caf%C3%A9");
@@ -69,7 +90,7 @@ pro[] run_percent_tests(): int = {
     var bad_src: vec[u8] = .str_bytes("ok%20%ZZ");
     var rb_fail: bol = check(libcode::percent::decode_into([mut, bor]rb_buf, [bor]bad_src, false, true));
     var sentinel: vec[u8] = { 222, 173 };
-    bad = bad + expect_true("percent decode_into rollback", rb_fail and libcode::bytes_eq([bor]rb_buf, [bor]sentinel));
+    bad = bad + expect_true("percent decode_into rollback", rb_fail and bytes_eq([bor]rb_buf, [bor]sentinel));
 
     return bad;
 };

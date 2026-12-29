@@ -1,6 +1,7 @@
 // NanoID unbiased bitmask rejection-sampling identifier generator.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 con[exp] DEFAULT_LEN: int = 21;
 con[exp] URL_SAFE_ALPHABET: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz-";
@@ -24,7 +25,7 @@ fun validate_nanoid_params(len: int, alpha_bytes[bor]: vec[u8]): non / CodeError
     };
     i = 0;
     loop (i < alen) {
-        var idx: int = from_u8(alpha_bytes[i]);
+        var idx: int = detail::from_u8(alpha_bytes[i]);
         if (idx >= 128) {
             report err_new(CodeErrorKind::InvalidAlphabet, i, alpha_bytes[i]);
         };
@@ -62,7 +63,7 @@ pro[exp] generate_custom(len: int, alphabet: str): str / CodeError = {
         var bn: int = .len(batch);
         var[mut] i: int = 0;
         loop (i < bn and .len(out) < len) {
-            var idx: int = .bit_and(from_u8(batch[i]), mask);
+            var idx: int = .bit_and(detail::from_u8(batch[i]), mask);
             if (idx < alen) {
                 out.push(alpha[idx]);
             };
@@ -113,7 +114,7 @@ fun[exp] generate_from_bytes(
     out.reserve(len);
     var[mut] i: int = 0;
     loop (i < en and .len(out) < len) {
-        var idx: int = .bit_and(from_u8(entropy[i]), mask);
+        var idx: int = .bit_and(detail::from_u8(entropy[i]), mask);
         if (idx < alen) {
             out.push(alpha[idx]);
         };

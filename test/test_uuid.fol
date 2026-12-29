@@ -32,13 +32,19 @@ pro[] run_uuid_tests(): int = {
 
     // RFC 9562 Appendix A.6 UUID v7
     var r7: arr[u8, 10] = { 0x0c, 0xc3, 0x18, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f };
-    var u7: libcode::Uuid = libcode::uuid::v7_from_parts(0x017f22e279b0, r7);
+    var u7: libcode::Uuid = libcode::uuid::v7_from_parts(0x017f22e279b0, r7) || u_nil;
     bad = bad + expect_true(
         "uuid v7 RFC 9562 A.6",
         libcode::uuid::to_hyphenated([bor]u7) == "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
         and libcode::uuid::version([bor]u7) == 7
         and libcode::uuid::variant([bor]u7) == 2,
     );
+    var[mut] u7_ovf_ok: bol = false;
+    var _u7_ovf: libcode::Uuid = libcode::uuid::v7_from_parts(281474976710656, r7) || on(e) {
+        u7_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow);
+        u_nil
+    };
+    bad = bad + expect_true("uuid v7_from_parts 2^48 -> Overflow", u7_ovf_ok);
     var[mut] u7_ts_val: u64 = 0;
     var u7_ts: opt[u64] = libcode::uuid::timestamp_ms([bor]u7);
     when(u7_ts) { on(v) { u7_ts_val = v; } * {} };
@@ -71,6 +77,23 @@ pro[] run_uuid_tests(): int = {
         check(libcode::uuid::parse("not-a-uuid"))
         and check(libcode::uuid::parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398g")));
 
+    // URN prefix mismatch reports exact failing byte index
+    var[mut] urn_off4_ok: bol = false;
+    var _urn4: libcode::Uuid = libcode::uuid::parse("urn:xxxx:017f22e2-79b0-7cc3-98c4-dc0c0c07398f") || on(e) {
+        urn_off4_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte)
+        and e.offset == 4
+        and e.byte_val == 120;
+        u_nil
+    };
+    var[mut] urn_off0_ok: bol = false;
+    var _urn0: libcode::Uuid = libcode::uuid::parse("xrn:uuid:017f22e2-79b0-7cc3-98c4-dc0c0c07398f") || on(e) {
+        urn_off0_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte)
+        and e.offset == 0
+        and e.byte_val == 120;
+        u_nil
+    };
+    bad = bad + expect_true("uuid URN mismatch reports exact byte offset", urn_off4_ok and urn_off0_ok);
+
     // OS CSPRNG v4 and v7 smoke
     var u4_a: libcode::Uuid = libcode::uuid::v4();
     var u4_b: libcode::Uuid = libcode::uuid::v4();
@@ -86,12 +109,12 @@ pro[] run_uuid_tests(): int = {
     // Monotonic v7 stress: 10,000 IDs at identical unix_ms (crosses 4095 -> 0 rollover!)
     var[mut] clk: libcode::UuidV7Clock = libcode::uuid::v7_clock_new();
     var fixed_ms: u64 = 1700000000000;
-    var[mut] prev: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk, fixed_ms, r7);
+    var[mut] prev: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk, fixed_ms, r7) || u_nil;
     var[mut] prev_s: str = libcode::uuid::to_hyphenated([bor]prev);
     var[mut] mono_ok: bol = true;
     var[mut] i: int = 1;
     loop (i < 10000) {
-        var cur: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk, fixed_ms, r7);
+        var cur: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk, fixed_ms, r7) || u_nil;
         var cur_s: str = libcode::uuid::to_hyphenated([bor]cur);
         if (libcode::uuid::cmp([bor]prev, [bor]cur) >= 0 or not (prev_s < cur_s)) {
             mono_ok = false;
@@ -101,6 +124,38 @@ pro[] run_uuid_tests(): int = {
         i = i + 1;
     };
     bad = bad + expect_true("uuid v7 monotonic 10,000 same-ms IDs + seq rollover", mono_ok and clk.last_ms > fixed_ms);
+
+    // Monotonic v7 clock initialized at unix_ms == 0 seeds from rand_a (not incremented from 0)
+    var r7_seed: arr[u8, 10] = { 0x05, 0xc3, 0x18, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f };
+    var[mut] clk0: libcode::UuidV7Clock = libcode::uuid::v7_clock_new();
+    var u0_first: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk0, 0, r7_seed) || u_nil;
+    var u0_want: libcode::Uuid = libcode::uuid::v7_from_parts(0, r7_seed) || u_nil;
+    var u0_second: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk0, 0, r7_seed) || u_nil;
+    bad = bad + expect_true(
+        "uuid v7 monotonic init at unix_ms == 0",
+        clk0.initialized
+        and libcode::uuid::eq([bor]u0_first, [bor]u0_want)
+        and libcode::uuid::cmp([bor]u0_first, [bor]u0_second) < 0,
+    );
+
+    // Monotonic v7 seq rollover past 4095 at max 48-bit ms -> ClockOverflow
+    var r_seq_max: arr[u8, 10] = { 0x07, 0xff, 0x18, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f };
+    var[mut] clk_max: libcode::UuidV7Clock = libcode::uuid::v7_clock_new();
+    var[mut] m_ok: bol = true;
+    var[mut] mi: int = 0;
+    loop (mi < 2049) {
+        var _mk: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk_max, 281474976710655, r_seq_max) || on(_e) {
+            m_ok = false;
+            u_nil
+        };
+        mi = mi + 1;
+    };
+    var[mut] clk_ovf_ok: bol = false;
+    var _m_ovf: libcode::Uuid = libcode::uuid::v7_monotonic_at([mut, bor]clk_max, 281474976710655, r_seq_max) || on(e) {
+        clk_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::ClockOverflow);
+        u_nil
+    };
+    bad = bad + expect_true("uuid v7 monotonic seq rollover at max 48-bit ms -> ClockOverflow", m_ok and clk_ovf_ok);
 
     return bad;
 };

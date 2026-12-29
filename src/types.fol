@@ -69,9 +69,25 @@ fun byte_hex2(b: u8): str = {
     return .str_from_bytes(out);
 };
 
+fun err_kind_has_byte(k[bor]: CodeErrorKind): bol = {
+    when(k) {
+        is(CodeErrorKind::InvalidByte) { return true; }
+        is(CodeErrorKind::UnsupportedPrefix) { return true; }
+        is(CodeErrorKind::InvalidLength) { return false; }
+        is(CodeErrorKind::InvalidPadding) { return false; }
+        is(CodeErrorKind::NonCanonical) { return false; }
+        is(CodeErrorKind::InvalidChecksum) { return false; }
+        is(CodeErrorKind::UnexpectedEof) { return false; }
+        is(CodeErrorKind::Overflow) { return false; }
+        is(CodeErrorKind::InvalidHrp) { return false; }
+        is(CodeErrorKind::InvalidAlphabet) { return false; }
+        is(CodeErrorKind::ClockOverflow) { return false; }
+    };
+};
+
 fun[exp] err_format(e[bor]: CodeError): str = {
     var base: str = err_kind_name([bor]e.kind) + " at offset " + std::fmt::int_to_str(e.offset);
-    if (e.byte_val != 0) {
+    if (e.byte_val != 0 or err_kind_has_byte([bor]e.kind)) {
         return base + " (byte 0x" + byte_hex2(e.byte_val) + ")";
     };
     return base;
@@ -159,6 +175,7 @@ typ[exp] PercentSet: ent = {
     con Form;
     con UserInfo;
     con Component;
+    con Fragment;
 };
 
 typ[exp] VarintResult: rec = {
@@ -182,9 +199,11 @@ typ[exp] Ulid: rec = {
 typ[exp] UuidV7Clock: rec = {
     last_ms: u64,
     seq: u16,
+    initialized: bol,
 };
 
 typ[exp] UlidClock: rec = {
     last_ms: u64,
     last_rand: arr[u8, 10],
+    initialized: bol,
 };

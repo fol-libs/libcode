@@ -1,6 +1,7 @@
 // RFC 4648 Base16 (hex) encoder, static 256-byte LUT decoder, and proofs.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 con HEX_LOWER_STR: str = "0123456789abcdef";
 con HEX_UPPER_STR: str = "0123456789ABCDEF";
@@ -33,8 +34,8 @@ fun encode_nibble_int(n: int, upper: bol): int = {
 };
 
 fun encode_nibble(n: int, upper: bol): u8 = {
-    if (upper) { return to_u8(.str_byte(HEX_UPPER_STR, n)); };
-    return to_u8(.str_byte(HEX_LOWER_STR, n));
+    if (upper) { return detail::to_u8(.str_byte(HEX_UPPER_STR, n)); };
+    return detail::to_u8(.str_byte(HEX_LOWER_STR, n));
 };
 
 fun[exp] encoded_len(byte_len: int): int = {
@@ -79,16 +80,16 @@ pro[exp] decode_into(out[mut, bor]: vec[u8], src[bor]: vec[u8]): int / CodeError
         var b0: u8 = src[i];
         var hi: int = .widen(lut[.widen(b0)]);
         if (hi == 255) {
-            rollback_vec(out, saved_len);
+            detail::rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::InvalidByte, i, b0);
         };
         var b1: u8 = src[i + 1];
         var lo: int = .widen(lut[.widen(b1)]);
         if (lo == 255) {
-            rollback_vec(out, saved_len);
+            detail::rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::InvalidByte, i + 1, b1);
         };
-        out.push(to_u8(.shl(hi, 4) + lo));
+        out.push(detail::to_u8(.shl(hi, 4) + lo));
         i = i + 2;
     };
     return written;
@@ -141,7 +142,7 @@ fun[exp] decode_bytes(src[bor]: vec[u8]): vec[u8] / CodeError = {
         if (lo == 255) {
             report err_new(CodeErrorKind::InvalidByte, i + 1, b1);
         };
-        out.push(to_u8(.shl(hi, 4) + lo));
+        out.push(detail::to_u8(.shl(hi, 4) + lo));
         i = i + 2;
     };
     return out;

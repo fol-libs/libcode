@@ -1,6 +1,7 @@
 // Base58 (Bitcoin, Flickr, Ripple) and Base58Check (4-byte double-SHA256) with static LUTs.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 con B58_BTC_STR: str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 con B58_FLICKR_STR: str = "123456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -15,9 +16,9 @@ fun b58_alpha_tag(a[bor]: Base58Alphabet): int = {
 };
 
 fun b58_enc_char(tag: int, idx: int): u8 = {
-    if (tag == 0) { return to_u8(.str_byte(B58_BTC_STR, idx)); };
-    if (tag == 1) { return to_u8(.str_byte(B58_FLICKR_STR, idx)); };
-    return to_u8(.str_byte(B58_RIPPLE_STR, idx));
+    if (tag == 0) { return detail::to_u8(.str_byte(B58_BTC_STR, idx)); };
+    if (tag == 1) { return detail::to_u8(.str_byte(B58_FLICKR_STR, idx)); };
+    return detail::to_u8(.str_byte(B58_RIPPLE_STR, idx));
 };
 
 fun b58_btc_dec_lut(): arr[u8, 256] = {
@@ -112,8 +113,8 @@ pro[exp] encode_into(out[mut, bor]: vec[u8], data[bor]: vec[u8], alpha: Base58Al
         var[mut] carry: int = .widen(data[i]);
         var[mut] j: int = 0;
         loop (j < length or carry != 0) {
-            carry = carry + (from_u8(digits[j]) * 256);
-            digits[j] = to_u8(carry % 58);
+            carry = carry + (detail::from_u8(digits[j]) * 256);
+            digits[j] = detail::to_u8(carry % 58);
             carry = carry / 58;
             j = j + 1;
         };
@@ -163,14 +164,14 @@ pro[exp] decode_into(
         var b: u8 = src[i];
         var v: int = .widen(lut[.widen(b)]);
         if (v == 255) {
-            rollback_vec(out, saved_len);
+            detail::rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::InvalidByte, i, b);
         };
         var[mut] carry: int = v;
         var[mut] j: int = 0;
         loop (j < length or carry != 0) {
-            carry = carry + (from_u8(b256[j]) * 58);
-            b256[j] = to_u8(carry % 256);
+            carry = carry + (detail::from_u8(b256[j]) * 58);
+            b256[j] = detail::to_u8(carry % 256);
             carry = carry / 256;
             j = j + 1;
         };
@@ -215,8 +216,8 @@ fun[exp] encode_with(data[bor]: vec[u8], alpha: Base58Alphabet): str = {
         var[mut] carry: int = .widen(data[i]);
         var[mut] j: int = 0;
         loop (j < length or carry != 0) {
-            carry = carry + (from_u8(digits[j]) * 256);
-            digits[j] = to_u8(carry % 58);
+            carry = carry + (detail::from_u8(digits[j]) * 256);
+            digits[j] = detail::to_u8(carry % 58);
             carry = carry / 58;
             j = j + 1;
         };
@@ -269,8 +270,8 @@ fun[exp] decode_with(text: str, alpha: Base58Alphabet): vec[u8] / CodeError = {
         var[mut] carry: int = v;
         var[mut] j: int = 0;
         loop (j < length or carry != 0) {
-            carry = carry + (from_u8(b256[j]) * 58);
-            b256[j] = to_u8(carry % 256);
+            carry = carry + (detail::from_u8(b256[j]) * 58);
+            b256[j] = detail::to_u8(carry % 256);
             carry = carry / 256;
             j = j + 1;
         };
@@ -301,7 +302,7 @@ fun[exp] decode(text: str): vec[u8] / CodeError = {
 
 fun[exp] encode_check(data[bor]: vec[u8]): str = {
     var n: int = .len(data);
-    var chk: vec[u8] = double_sha256_bytes(data);
+    var chk: vec[u8] = detail::double_sha256_bytes(data);
     var[mut] buf: vec[u8] = {};
     buf.reserve(n + 4);
     var[mut] i: int = 0;
@@ -330,8 +331,8 @@ fun[exp] decode_check(text: str): vec[u8] / CodeError = {
         payload.push(raw[i]);
         i = i + 1;
     };
-    var expected: vec[u8] = double_sha256_bytes([bor]payload);
-    if (not bytes_eq_ct([bor]raw, payload_len, [bor]expected, 0, 4)) {
+    var expected: vec[u8] = detail::double_sha256_bytes([bor]payload);
+    if (not detail::bytes_eq_ct([bor]raw, payload_len, [bor]expected, 0, 4)) {
         report err_new(CodeErrorKind::InvalidChecksum, payload_len, raw[payload_len]);
     };
     return payload;

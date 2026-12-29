@@ -44,25 +44,25 @@ pro[] run_base64_tests(): int = {
     bad = bad + expect_true("b64 std +/+/", libcode::base64::encode([bor]url_bin) == "+/+/");
     bad = bad + expect_true("b64 url -_-_", libcode::base64::encode_url([bor]url_bin) == "-_-_");
     var url_dec: vec[u8] = libcode::base64::decode_url("-_-_") || [cln]empty;
-    bad = bad + expect_true("b64 url dec -_-_", libcode::bytes_eq([bor]url_bin, [bor]url_dec));
+    bad = bad + expect_true("b64 url dec -_-_", bytes_eq([bor]url_bin, [bor]url_dec));
 
     var url_p: vec[u8] = { 251, 255 };
     bad = bad + expect_true("b64 url padded", libcode::base64::encode_url([bor]url_p) == "-_8=");
     bad = bad + expect_true("b64 url nopad", libcode::base64::encode_url_no_pad([bor]url_p) == "-_8");
     var url_np_dec: vec[u8] = libcode::base64::decode_url_no_pad("-_8") || [cln]empty;
-    bad = bad + expect_true("b64 url nopad dec", libcode::bytes_eq([bor]url_p, [bor]url_np_dec));
+    bad = bad + expect_true("b64 url nopad dec", bytes_eq([bor]url_p, [bor]url_np_dec));
 
     // MIME 76-char CRLF line wrapping and whitespace skipping
     var[mut] mime_in: vec[u8] = {};
     var[mut] i: int = 0;
     loop (i < 60) {
-        mime_in.push(libcode::to_u8(65 + (i % 26)));
+        mime_in.push(to_u8(65 + (i % 26)));
         i = i + 1;
     };
     var mime_enc: str = libcode::base64::encode_with([bor]mime_in, [bor]cfg_mime);
     bad = bad + expect_true("b64 mime len 80+2 CRLF", .len(mime_enc) == 82);
     var mime_dec: vec[u8] = libcode::base64::decode_with(mime_enc, [bor]cfg_mime) || [cln]empty;
-    bad = bad + expect_true("b64 mime roundtrip", libcode::bytes_eq([bor]mime_in, [bor]mime_dec));
+    bad = bad + expect_true("b64 mime roundtrip", bytes_eq([bor]mime_in, [bor]mime_dec));
 
     // Zero-alloc encode_slice_into and encode_into
     var raw_src: vec[u8] = .str_bytes("xxfoobaryy");
@@ -91,7 +91,7 @@ pro[] run_base64_tests(): int = {
     var bad_in: vec[u8] = .str_bytes("Zm9vYmFyZh==");
     var rb_fail: bol = check(libcode::base64::decode_into([mut, bor]rb_out, [bor]bad_in, [bor]cfg_std));
     var sentinel: vec[u8] = { 222, 173 };
-    bad = bad + expect_true("b64 decode_into rollback", rb_fail and libcode::bytes_eq([bor]rb_out, [bor]sentinel));
+    bad = bad + expect_true("b64 decode_into rollback", rb_fail and bytes_eq([bor]rb_out, [bor]sentinel));
 
     // Deterministic seeded roundtrip across lengths 0..64
     var[mut] rng: std::rand::Rng = std::rand::seeded(424242);
@@ -103,14 +103,14 @@ pro[] run_base64_tests(): int = {
         loop (j < sz) {
             var d: std::rand::Draw = std::rand::next_range(rng, 0, 256);
             rng = d.rng;
-            payload.push(libcode::to_u8(d.value));
+            payload.push(to_u8(d.value));
             j = j + 1;
         };
         var e1: str = libcode::base64::encode([bor]payload);
         var d1: vec[u8] = libcode::base64::decode(e1) || [cln]empty;
         var e2: str = libcode::base64::encode_url_no_pad([bor]payload);
         var d2: vec[u8] = libcode::base64::decode_url_no_pad(e2) || [cln]empty;
-        if (not libcode::bytes_eq([bor]payload, [bor]d1) or not libcode::bytes_eq([bor]payload, [bor]d2)) {
+        if (not bytes_eq([bor]payload, [bor]d1) or not bytes_eq([bor]payload, [bor]d2)) {
             fuzz_ok = false;
         };
         sz = sz + 1;

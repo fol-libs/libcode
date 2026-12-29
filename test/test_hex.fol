@@ -56,7 +56,7 @@ pro[] run_hex_tests(): int = {
     var enc_bin: str = libcode::hex::encode([bor]all_bin);
     bad = bad + expect_true("hex binary encode", enc_bin == "000f107f80deadbeefff");
     var dec_bin: vec[u8] = libcode::hex::decode(enc_bin) || [cln]empty_bytes;
-    bad = bad + expect_true("hex binary roundtrip", libcode::bytes_eq([bor]all_bin, [bor]dec_bin));
+    bad = bad + expect_true("hex binary roundtrip", bytes_eq([bor]all_bin, [bor]dec_bin));
 
     // Validate helper
     bad = bad + expect_true("hex validate valid", libcode::hex::validate("deadBEEF0123"));
@@ -79,35 +79,50 @@ pro[] run_hex_tests(): int = {
     var src_ok: vec[u8] = .str_bytes("beef");
     var wrote: int = libcode::hex::decode_into([mut, bor]dec_buf, [bor]src_ok) || -1;
     var want_ok: vec[u8] = { 222, 173, 190, 239 };
-    bad = bad + expect_true("hex decode_into appends", wrote == 2 and libcode::bytes_eq([bor]dec_buf, [bor]want_ok));
+    bad = bad + expect_true("hex decode_into appends", wrote == 2 and bytes_eq([bor]dec_buf, [bor]want_ok));
 
     var[mut] rb_buf: vec[u8] = { 222, 173 };
     var src_bad: vec[u8] = .str_bytes("666f6fZZ");
     var failed_rb: bol = check(libcode::hex::decode_into([mut, bor]rb_buf, [bor]src_bad));
     var want_rb: vec[u8] = { 222, 173 };
-    bad = bad + expect_true("hex decode_into rollback on error", failed_rb and libcode::bytes_eq([bor]rb_buf, [bor]want_rb));
+    bad = bad + expect_true("hex decode_into rollback on error", failed_rb and bytes_eq([bor]rb_buf, [bor]want_rb));
 
-    // Error formatting
+    // Error formatting (including byte 0x00 on InvalidByte / UnsupportedPrefix)
     var e_sample: libcode::CodeError = libcode::err_new(libcode::CodeErrorKind::InvalidByte, 7, 122);
     var e_text: str = libcode::err_format([bor]e_sample);
     bad = bad + expect_true("err_format includes details", e_text == "invalid byte at offset 7 (byte 0x7a)");
 
+    var nul_in: vec[u8] = { 48, 0 };
+    var[mut] nul_fmt: str = "";
+    var _nul_dec: vec[u8] = libcode::hex::decode_bytes([bor]nul_in) || on(e) {
+        nul_fmt = libcode::err_format([bor]e);
+        [cln]empty_bytes
+    };
+    bad = bad + expect_true("err_format prints byte 0x00 for InvalidByte", nul_fmt == "invalid byte at offset 1 (byte 0x00)");
+    var e_pfx0: libcode::CodeError = libcode::err_new(libcode::CodeErrorKind::UnsupportedPrefix, 0, 0);
+    var e_len0: libcode::CodeError = libcode::err_new(libcode::CodeErrorKind::InvalidLength, 3, 0);
+    bad = bad + expect_true(
+        "err_format prints 0x00 for UnsupportedPrefix and omits for InvalidLength",
+        libcode::err_format([bor]e_pfx0) == "unsupported multibase prefix at offset 0 (byte 0x00)"
+        and libcode::err_format([bor]e_len0) == "invalid length at offset 3",
+    );
+
     // Internal RFC 3174 SHA-1 NIST vectors
     var s0_in: vec[u8] = .str_bytes("");
-    var s0_vec: vec[u8] = arr20_to_vec(libcode::sha1_bytes([bor]s0_in));
+    var s0_vec: vec[u8] = arr20_to_vec(libcode::detail::sha1_bytes([bor]s0_in));
     bad = bad + expect_true("sha1 empty", libcode::hex::encode([bor]s0_vec) == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
 
     var s1_in: vec[u8] = .str_bytes("abc");
-    var s1_vec: vec[u8] = arr20_to_vec(libcode::sha1_bytes([bor]s1_in));
+    var s1_vec: vec[u8] = arr20_to_vec(libcode::detail::sha1_bytes([bor]s1_in));
     bad = bad + expect_true("sha1 abc", libcode::hex::encode([bor]s1_vec) == "a9993e364706816aba3e25717850c26c9cd0d89d");
 
     var s2_in: vec[u8] = .str_bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
-    var s2_vec: vec[u8] = arr20_to_vec(libcode::sha1_bytes([bor]s2_in));
+    var s2_vec: vec[u8] = arr20_to_vec(libcode::detail::sha1_bytes([bor]s2_in));
     bad = bad + expect_true("sha1 448-bit two-block", libcode::hex::encode([bor]s2_vec) == "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
 
     // Internal double-SHA256 bridge
     var d256_in: vec[u8] = .str_bytes("hello");
-    var d256_out: vec[u8] = libcode::double_sha256_bytes([bor]d256_in);
+    var d256_out: vec[u8] = libcode::detail::double_sha256_bytes([bor]d256_in);
     bad = bad + expect_true(
         "double_sha256 hello",
         libcode::hex::encode([bor]d256_out) == "9595c9df90075148eb06860365df33584b75bff782a510c6cd4883a419833d50",

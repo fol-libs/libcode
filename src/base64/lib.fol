@@ -1,6 +1,7 @@
 // RFC 4648 Base64/Base64URL/MIME encoder, strict canonical decoder, and proofs.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 fun[exp] cfg_standard(): Base64Config = {
     return {
@@ -195,16 +196,16 @@ pro[exp] decode_into(
         var v: int = .widen(lut[.widen(b)]);
         if (v == 253 and cfg.ignore_whitespace) {
         } else if (v == 255 or v == 253) {
-            rollback_vec(out, saved_len);
+            detail::rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::InvalidByte, i, b);
         } else if (v == 254) {
             if (pmode == 1) {
-                rollback_vec(out, saved_len);
+                detail::rollback_vec(out, saved_len);
                 report err_new(CodeErrorKind::InvalidPadding, i, b);
             };
             if (not seen_pad) {
                 if (q_len != 2 and q_len != 3) {
-                    rollback_vec(out, saved_len);
+                    detail::rollback_vec(out, saved_len);
                     report err_new(CodeErrorKind::InvalidPadding, i, b);
                 };
                 seen_pad = true;
@@ -212,14 +213,14 @@ pro[exp] decode_into(
                 first_pad_off = i;
             } else {
                 if (q_len != 2 or pad_count != 1) {
-                    rollback_vec(out, saved_len);
+                    detail::rollback_vec(out, saved_len);
                     report err_new(CodeErrorKind::InvalidPadding, i, b);
                 };
                 pad_count = 2;
             };
         } else {
             if (seen_pad) {
-                rollback_vec(out, saved_len);
+                detail::rollback_vec(out, saved_len);
                 report err_new(CodeErrorKind::InvalidPadding, first_pad_off, 61);
             };
             if (q_len == 0) {
@@ -235,9 +236,9 @@ pro[exp] decode_into(
             };
             q_len = q_len + 1;
             if (q_len == 4) {
-                out.push(to_u8(.shl(q0, 2) + .shr(q1, 4)));
-                out.push(to_u8(.shl(.bit_and(q1, 15), 4) + .shr(q2, 2)));
-                out.push(to_u8(.shl(.bit_and(q2, 3), 6) + q3));
+                out.push(detail::to_u8(.shl(q0, 2) + .shr(q1, 4)));
+                out.push(detail::to_u8(.shl(.bit_and(q1, 15), 4) + .shr(q2, 2)));
+                out.push(detail::to_u8(.shl(.bit_and(q2, 3), 6) + q3));
                 written = written + 3;
                 q_len = 0;
             };
@@ -247,35 +248,35 @@ pro[exp] decode_into(
 
     if (q_len == 0) { return written; };
     if (q_len == 1) {
-        rollback_vec(out, saved_len);
+        detail::rollback_vec(out, saved_len);
         report err_new(CodeErrorKind::InvalidLength, n, 0);
     };
     if (q_len == 2) {
         if (pmode == 0 and pad_count != 2) {
-            rollback_vec(out, saved_len);
+            detail::rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::InvalidPadding, n, 61);
         };
         if (pmode == 2 and pad_count == 1) {
-            rollback_vec(out, saved_len);
+            detail::rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::InvalidPadding, first_pad_off, 61);
         };
         if (cfg.canonical_bits and .bit_and(q1, 15) != 0) {
-            rollback_vec(out, saved_len);
+            detail::rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::NonCanonical, q_off1, src[q_off1]);
         };
-        out.push(to_u8(.shl(q0, 2) + .shr(q1, 4)));
+        out.push(detail::to_u8(.shl(q0, 2) + .shr(q1, 4)));
         return written + 1;
     };
     if (pmode == 0 and pad_count != 1) {
-        rollback_vec(out, saved_len);
+        detail::rollback_vec(out, saved_len);
         report err_new(CodeErrorKind::InvalidPadding, n, 61);
     };
     if (cfg.canonical_bits and .bit_and(q2, 3) != 0) {
-        rollback_vec(out, saved_len);
+        detail::rollback_vec(out, saved_len);
         report err_new(CodeErrorKind::NonCanonical, q_off2, src[q_off2]);
     };
-    out.push(to_u8(.shl(q0, 2) + .shr(q1, 4)));
-    out.push(to_u8(.shl(.bit_and(q1, 15), 4) + .shr(q2, 2)));
+    out.push(detail::to_u8(.shl(q0, 2) + .shr(q1, 4)));
+    out.push(detail::to_u8(.shl(.bit_and(q1, 15), 4) + .shr(q2, 2)));
     return written + 2;
 };
 
@@ -427,9 +428,9 @@ fun[exp] decode_bytes_with(src[bor]: vec[u8], cfg[bor]: Base64Config): vec[u8] /
             };
             q_len = q_len + 1;
             if (q_len == 4) {
-                out.push(to_u8(.shl(q0, 2) + .shr(q1, 4)));
-                out.push(to_u8(.shl(.bit_and(q1, 15), 4) + .shr(q2, 2)));
-                out.push(to_u8(.shl(.bit_and(q2, 3), 6) + q3));
+                out.push(detail::to_u8(.shl(q0, 2) + .shr(q1, 4)));
+                out.push(detail::to_u8(.shl(.bit_and(q1, 15), 4) + .shr(q2, 2)));
+                out.push(detail::to_u8(.shl(.bit_and(q2, 3), 6) + q3));
                 q_len = 0;
             };
         };
@@ -450,7 +451,7 @@ fun[exp] decode_bytes_with(src[bor]: vec[u8], cfg[bor]: Base64Config): vec[u8] /
         if (cfg.canonical_bits and .bit_and(q1, 15) != 0) {
             report err_new(CodeErrorKind::NonCanonical, q_off1, src[q_off1]);
         };
-        out.push(to_u8(.shl(q0, 2) + .shr(q1, 4)));
+        out.push(detail::to_u8(.shl(q0, 2) + .shr(q1, 4)));
         return out;
     };
     if (pmode == 0 and pad_count != 1) {
@@ -459,8 +460,8 @@ fun[exp] decode_bytes_with(src[bor]: vec[u8], cfg[bor]: Base64Config): vec[u8] /
     if (cfg.canonical_bits and .bit_and(q2, 3) != 0) {
         report err_new(CodeErrorKind::NonCanonical, q_off2, src[q_off2]);
     };
-    out.push(to_u8(.shl(q0, 2) + .shr(q1, 4)));
-    out.push(to_u8(.shl(.bit_and(q1, 15), 4) + .shr(q2, 2)));
+    out.push(detail::to_u8(.shl(q0, 2) + .shr(q1, 4)));
+    out.push(detail::to_u8(.shl(.bit_and(q1, 15), 4) + .shr(q2, 2)));
     return out;
 };
 

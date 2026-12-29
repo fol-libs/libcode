@@ -10,8 +10,8 @@ pro[] test_mb_roundtrip(label: str, enc: libcode::MultibaseEncoding, want_prefix
     var dec_exp: vec[u8] = libcode::multibase::decode_with_expected(encoded, enc) || [cln]empty;
     var ok: bol = p_ok
     and dec.prefix == want_prefix
-    and libcode::bytes_eq(payload, [bor]dec.bytes)
-    and libcode::bytes_eq(payload, [bor]dec_exp);
+    and bytes_eq(payload, [bor]dec.bytes)
+    and bytes_eq(payload, [bor]dec_exp);
     return expect_true(label, ok);
 };
 
@@ -37,13 +37,13 @@ pro[] run_multibase_tests(): int = {
     var[mut] did_payload: vec[u8] = { 237, 1 };
     var[mut] i: int = 0;
     loop (i < 32) {
-        did_payload.push(libcode::to_u8(i + 1));
+        did_payload.push(to_u8(i + 1));
         i = i + 1;
     };
     var did_msid: str = libcode::multibase::encode(libcode::MultibaseEncoding::Base58Btc, [bor]did_payload);
     bad = bad + expect_true("mb did:key Ed25519 starts with z6Mk", std::strn::starts_with(did_msid, "z6Mk"));
     var did_dec: vec[u8] = libcode::multibase::decode_with_expected(did_msid, libcode::MultibaseEncoding::Base58Btc) || [cln]empty;
-    bad = bad + expect_true("mb did:key Ed25519 roundtrip", libcode::bytes_eq([bor]did_payload, [bor]did_dec));
+    bad = bad + expect_true("mb did:key Ed25519 roundtrip", bytes_eq([bor]did_payload, [bor]did_dec));
 
     // Case sensitivity on lowercase vs uppercase prefixes
     bad = bad + expect_true("mb f rejects uppercase hex", check(libcode::multibase::decode("f666F")));

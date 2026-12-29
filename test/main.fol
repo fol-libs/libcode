@@ -1,6 +1,25 @@
 use std: pkg = {"std"};
 use libcode: loc = {"../src"};
 
+fun to_u8(n: int): u8 = {
+    return .narrow(.bit_and(n, 255)) || 0;
+};
+
+fun from_u8(b: u8): int = {
+    return .widen(b);
+};
+
+fun bytes_eq(a[bor]: vec[u8], b[bor]: vec[u8]): bol = {
+    var na: int = .len(a);
+    if (na != .len(b)) { return false; };
+    var[mut] i: int = 0;
+    loop (i < na) {
+        if (a[i] != b[i]) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
 pro[] expect_true(label: str, ok: bol): int = {
     if (ok) {
         std::io::echo_str("ok   " + label);

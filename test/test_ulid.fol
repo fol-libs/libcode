@@ -76,6 +76,17 @@ pro[] run_ulid_tests(): int = {
     };
     bad = bad + expect_true("ulid 80-bit 0xFFx10 -> ClockOverflow", clk_ovf_ok);
 
+    // Monotonic ULID clock initialized at unix_ms == 0 uses seed rand10
+    var[mut] clk0: libcode::UlidClock = libcode::ulid::clock_new();
+    var z_first: libcode::Ulid = libcode::ulid::new_monotonic_at([mut, bor]clk0, 0, r0) || u_nil;
+    var z_want: libcode::Ulid = libcode::ulid::from_parts(0, r0) || u_nil;
+    var z_second: libcode::Ulid = libcode::ulid::new_monotonic_at([mut, bor]clk0, 0, r0) || u_nil;
+    bad = bad + expect_true(
+        "ulid monotonic init at unix_ms == 0",
+        libcode::ulid::eq([bor]z_first, [bor]z_want)
+        and libcode::ulid::cmp([bor]z_first, [bor]z_second) < 0,
+    );
+
     // OS CSPRNG smoke
     var live_a: libcode::Ulid = libcode::ulid::new();
     var live_b: libcode::Ulid = libcode::ulid::new();

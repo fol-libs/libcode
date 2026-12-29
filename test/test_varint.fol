@@ -12,8 +12,8 @@ pro[] test_quic_vec(label: str, val: u64, want_hex: str): int = {
     var dec_c: libcode::VarintResult = libcode::varint::quic_decode_canonical_at([bor]want, 0) || on(_e) {
         return expect_true(label, false);
     };
-    var ok: bol = libcode::bytes_eq([bor]enc, [bor]want)
-    and libcode::bytes_eq([bor]enc_into, [bor]want)
+    var ok: bol = bytes_eq([bor]enc, [bor]want)
+    and bytes_eq([bor]enc_into, [bor]want)
     and wrote == .len(want)
     and libcode::varint::quic_encoded_len(val) == .len(want)
     and dec.value == val and dec.consumed == .len(want)
@@ -29,7 +29,7 @@ pro[] test_uleb_vec(label: str, val: u64, want_hex: str): int = {
     var dec: libcode::VarintResult = libcode::varint::uleb128_decode_canonical_at([bor]buf, 0) || on(_e) {
         return expect_true(label, false);
     };
-    var ok: bol = libcode::bytes_eq([bor]buf, [bor]want)
+    var ok: bol = bytes_eq([bor]buf, [bor]want)
     and wrote == .len(want)
     and libcode::varint::uleb128_encoded_len(val) == .len(want)
     and dec.value == val and dec.consumed == .len(want);
@@ -44,7 +44,7 @@ pro[] test_sleb_vec(label: str, val: i64, want_hex: str): int = {
     var dec: libcode::SignedVarintResult = libcode::varint::sleb128_decode_canonical_at([bor]buf, 0) || on(_e) {
         return expect_true(label, false);
     };
-    var ok: bol = libcode::bytes_eq([bor]buf, [bor]want)
+    var ok: bol = bytes_eq([bor]buf, [bor]want)
     and wrote == .len(want)
     and libcode::varint::sleb128_encoded_len(val) == .len(want)
     and dec.value == val and dec.consumed == .len(want);

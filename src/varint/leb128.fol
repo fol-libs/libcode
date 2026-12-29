@@ -61,9 +61,9 @@ pro[exp] uleb128_encode_into(out[mut, bor]: vec[u8], v: u64): int = {
         var low: int = .narrow(low_u64) || 0;
         cur = cur / 128;
         if (cur != 0) {
-            out.push(to_u8(low + 128));
+            out.push(detail::to_u8(low + 128));
         } else {
-            out.push(to_u8(low));
+            out.push(detail::to_u8(low));
             done = true;
         };
         count = count + 1;
@@ -83,10 +83,10 @@ pro[exp] sleb128_encode_into(out[mut, bor]: vec[u8], v: i64): int = {
         if (is_neg) { next_bits = next_bits + U64_SIGN_FILL7; };
         if ((not is_neg and next_bits == 0 and chunk < 64)
             or (is_neg and next_bits == U64_MAX_VAL and chunk >= 64)) {
-            out.push(to_u8(chunk));
+            out.push(detail::to_u8(chunk));
             done = true;
         } else {
-            out.push(to_u8(chunk + 128));
+            out.push(detail::to_u8(chunk + 128));
             bits = next_bits;
         };
         count = count + 1;
@@ -105,7 +105,7 @@ fun uleb128_decode_impl(buf[bor]: vec[u8], offset: int, canonical: bol): VarintR
     var[mut] pos: int = offset;
     loop (pos < n) {
         var b: u8 = buf[pos];
-        var bi: int = from_u8(b);
+        var bi: int = detail::from_u8(b);
         if (shift == 63) {
             if (bi > 1) {
                 report err_new(CodeErrorKind::Overflow, pos, b);
@@ -119,7 +119,7 @@ fun uleb128_decode_impl(buf[bor]: vec[u8], offset: int, canonical: bol): VarintR
             return { value = acc, consumed = (pos - offset) + 1 };
         };
         var low: int = .bit_and(bi, 127);
-        var low_u64: u64 = .widen(to_u8(low));
+        var low_u64: u64 = .widen(detail::to_u8(low));
         acc = acc + (low_u64 * mult);
         var consumed: int = (pos - offset) + 1;
         if (.bit_and(bi, 128) == 0) {
@@ -159,7 +159,7 @@ fun sleb128_decode_impl(
     var[mut] prev_byte: int = 0;
     loop (pos < n) {
         var b: u8 = buf[pos];
-        var bi: int = from_u8(b);
+        var bi: int = detail::from_u8(b);
         var consumed: int = (pos - offset) + 1;
         if (shift == 63) {
             if (bi != 0 and bi != 127) {
@@ -177,7 +177,7 @@ fun sleb128_decode_impl(
             return { value = twos_u64_to_i64(acc), consumed = consumed };
         };
         var low: int = .bit_and(bi, 127);
-        var low_u64: u64 = .widen(to_u8(low));
+        var low_u64: u64 = .widen(detail::to_u8(low));
         acc = acc + (low_u64 * mult);
         if (.bit_and(bi, 128) == 0) {
             if (canonical and consumed > 1) {

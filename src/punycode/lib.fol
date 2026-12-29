@@ -1,6 +1,7 @@
 // RFC 3492 Punycode Bootstring encoder/decoder, UTF-8 scalar codec, and xn-- domain helpers.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 con[exp] ACE_PREFIX: str = "xn--";
 
@@ -21,7 +22,7 @@ fun utf8_decode_cps(s: str): vec[int] / CodeError = {
     out.reserve(n);
     var[mut] i: int = 0;
     loop (i < n) {
-        var b0: int = from_u8(raw[i]);
+        var b0: int = detail::from_u8(raw[i]);
         if (b0 < 0x80) {
             out.push(b0);
             i = i + 1;
@@ -29,7 +30,7 @@ fun utf8_decode_cps(s: str): vec[int] / CodeError = {
             if (i + 1 >= n) {
                 report err_new(CodeErrorKind::UnexpectedEof, i, raw[i]);
             };
-            var b1: int = from_u8(raw[i + 1]);
+            var b1: int = detail::from_u8(raw[i + 1]);
             if (.bit_and(b1, 0xC0) != 0x80) {
                 report err_new(CodeErrorKind::InvalidByte, i + 1, raw[i + 1]);
             };
@@ -39,8 +40,8 @@ fun utf8_decode_cps(s: str): vec[int] / CodeError = {
             if (i + 2 >= n) {
                 report err_new(CodeErrorKind::UnexpectedEof, i, raw[i]);
             };
-            var b1: int = from_u8(raw[i + 1]);
-            var b2: int = from_u8(raw[i + 2]);
+            var b1: int = detail::from_u8(raw[i + 1]);
+            var b2: int = detail::from_u8(raw[i + 2]);
             if (.bit_and(b1, 0xC0) != 0x80) {
                 report err_new(CodeErrorKind::InvalidByte, i + 1, raw[i + 1]);
             };
@@ -57,9 +58,9 @@ fun utf8_decode_cps(s: str): vec[int] / CodeError = {
             if (i + 3 >= n) {
                 report err_new(CodeErrorKind::UnexpectedEof, i, raw[i]);
             };
-            var b1: int = from_u8(raw[i + 1]);
-            var b2: int = from_u8(raw[i + 2]);
-            var b3: int = from_u8(raw[i + 3]);
+            var b1: int = detail::from_u8(raw[i + 1]);
+            var b2: int = detail::from_u8(raw[i + 2]);
+            var b3: int = detail::from_u8(raw[i + 3]);
             if (.bit_and(b1, 0xC0) != 0x80) {
                 report err_new(CodeErrorKind::InvalidByte, i + 1, raw[i + 1]);
             };
@@ -96,19 +97,19 @@ fun utf8_encode_cps(cps[bor]: vec[int]): str / CodeError = {
             report err_new(CodeErrorKind::Overflow, i, 0);
         };
         if (cp < 0x80) {
-            out.push(to_u8(cp));
+            out.push(detail::to_u8(cp));
         } else if (cp < 0x800) {
-            out.push(to_u8(0xC0 + .shr(cp, 6)));
-            out.push(to_u8(0x80 + .bit_and(cp, 0x3F)));
+            out.push(detail::to_u8(0xC0 + .shr(cp, 6)));
+            out.push(detail::to_u8(0x80 + .bit_and(cp, 0x3F)));
         } else if (cp < 0x10000) {
-            out.push(to_u8(0xE0 + .shr(cp, 12)));
-            out.push(to_u8(0x80 + .bit_and(.shr(cp, 6), 0x3F)));
-            out.push(to_u8(0x80 + .bit_and(cp, 0x3F)));
+            out.push(detail::to_u8(0xE0 + .shr(cp, 12)));
+            out.push(detail::to_u8(0x80 + .bit_and(.shr(cp, 6), 0x3F)));
+            out.push(detail::to_u8(0x80 + .bit_and(cp, 0x3F)));
         } else {
-            out.push(to_u8(0xF0 + .shr(cp, 18)));
-            out.push(to_u8(0x80 + .bit_and(.shr(cp, 12), 0x3F)));
-            out.push(to_u8(0x80 + .bit_and(.shr(cp, 6), 0x3F)));
-            out.push(to_u8(0x80 + .bit_and(cp, 0x3F)));
+            out.push(detail::to_u8(0xF0 + .shr(cp, 18)));
+            out.push(detail::to_u8(0x80 + .bit_and(.shr(cp, 12), 0x3F)));
+            out.push(detail::to_u8(0x80 + .bit_and(.shr(cp, 6), 0x3F)));
+            out.push(detail::to_u8(0x80 + .bit_and(cp, 0x3F)));
         };
         i = i + 1;
     };
@@ -128,12 +129,12 @@ fun adapt_bias(delta_in: int, num_points: int, first_time: bol): int = {
 };
 
 fun encode_digit(d: int): u8 = {
-    if (d < 26) { return to_u8(97 + d); };
-    return to_u8(22 + d);
+    if (d < 26) { return detail::to_u8(97 + d); };
+    return detail::to_u8(22 + d);
 };
 
 fun decode_digit(b: u8): int = {
-    var c: int = from_u8(b);
+    var c: int = detail::from_u8(b);
     if (c >= 48 and c <= 57) { return c - 22; };
     if (c >= 65 and c <= 90) { return c - 65; };
     if (c >= 97 and c <= 122) { return c - 97; };
@@ -154,7 +155,7 @@ fun[exp] encode(unicode_label: str): str / CodeError = {
     var[mut] i: int = 0;
     loop (i < total) {
         if (cps[i] < PC_INIT_N) {
-            out.push(to_u8(cps[i]));
+            out.push(detail::to_u8(cps[i]));
         };
         i = i + 1;
     };
@@ -232,7 +233,7 @@ fun[exp] decode(punycode_label: str): str / CodeError = {
     if (delim >= 0) {
         i = 0;
         loop (i < delim) {
-            var c: int = from_u8(raw[i]);
+            var c: int = detail::from_u8(raw[i]);
             if (c >= PC_INIT_N) {
                 report err_new(CodeErrorKind::InvalidByte, i, raw[i]);
             };
@@ -306,7 +307,7 @@ fun is_all_ascii(s: str): bol = {
     var n: int = .len(raw);
     var[mut] i: int = 0;
     loop (i < n) {
-        if (from_u8(raw[i]) >= 128) { return false; };
+        if (detail::from_u8(raw[i]) >= 128) { return false; };
         i = i + 1;
     };
     return true;
@@ -314,8 +315,8 @@ fun is_all_ascii(s: str): bol = {
 
 fun has_ace_prefix(raw[bor]: vec[u8]): bol = {
     if (.len(raw) < 4) { return false; };
-    var b0: int = from_u8(raw[0]);
-    var b1: int = from_u8(raw[1]);
+    var b0: int = detail::from_u8(raw[0]);
+    var b1: int = detail::from_u8(raw[1]);
     return (b0 == 120 or b0 == 88)
     and (b1 == 110 or b1 == 78)
     and raw[2] == 45

@@ -8,8 +8,8 @@ con B64_PAD: u8 = 254;
 con B64_WS: u8 = 253;
 
 fun b64_enc_char(url_safe: bol, idx: int): u8 = {
-    if (url_safe) { return to_u8(.str_byte(B64_URL_STR, idx)); };
-    return to_u8(.str_byte(B64_STD_STR, idx));
+    if (url_safe) { return detail::to_u8(.str_byte(B64_URL_STR, idx)); };
+    return detail::to_u8(.str_byte(B64_STD_STR, idx));
 };
 
 fun b64_std_dec_lut(): arr[u8, 256] = {

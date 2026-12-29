@@ -1,6 +1,7 @@
 // BIP-173 Bech32 and BIP-350 Bech32m codecs, polymod checksum, and 5<->8-bit conversion.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 con[exp] STANDARD_MAX_LEN: int = 90;
 
@@ -9,7 +10,7 @@ con BECH32_CONST: int = 1;
 con BECH32M_CONST: int = 0x2bc830a3;
 
 fun bech32_enc_char(idx: int): u8 = {
-    return to_u8(.str_byte(BECH32_ALPHA, idx));
+    return detail::to_u8(.str_byte(BECH32_ALPHA, idx));
 };
 
 fun bech32_dec_table(): arr[u8, 256] = {
@@ -56,19 +57,19 @@ fun polymod_hrp_and_data(hrp_low[bor]: vec[u8], data[bor]: vec[u8]): int = {
     var hn: int = .len(hrp_low);
     var[mut] i: int = 0;
     loop (i < hn) {
-        chk = polymod_step(chk, .shr(from_u8(hrp_low[i]), 5));
+        chk = polymod_step(chk, .shr(detail::from_u8(hrp_low[i]), 5));
         i = i + 1;
     };
     chk = polymod_step(chk, 0);
     i = 0;
     loop (i < hn) {
-        chk = polymod_step(chk, .bit_and(from_u8(hrp_low[i]), 31));
+        chk = polymod_step(chk, .bit_and(detail::from_u8(hrp_low[i]), 31));
         i = i + 1;
     };
     var dn: int = .len(data);
     i = 0;
     loop (i < dn) {
-        chk = polymod_step(chk, from_u8(data[i]));
+        chk = polymod_step(chk, detail::from_u8(data[i]));
         i = i + 1;
     };
     return chk;
@@ -91,13 +92,13 @@ fun[exp] encode_limit(
     hlow.reserve(hn);
     var[mut] i: int = 0;
     loop (i < hn) {
-        var c: int = from_u8(hraw[i]);
+        var c: int = detail::from_u8(hraw[i]);
         if (c < 33 or c > 126) {
             report err_new(CodeErrorKind::InvalidHrp, i, hraw[i]);
         };
         if (c >= 65 and c <= 90) {
             has_hi = true;
-            hlow.push(to_u8(c + 32));
+            hlow.push(detail::to_u8(c + 32));
         } else {
             if (c >= 97 and c <= 122) { has_lo = true; };
             hlow.push(hraw[i]);
@@ -114,7 +115,7 @@ fun[exp] encode_limit(
     };
     i = 0;
     loop (i < dn) {
-        if (from_u8(data5[i]) >= 32) {
+        if (detail::from_u8(data5[i]) >= 32) {
             report err_new(CodeErrorKind::InvalidByte, i, data5[i]);
         };
         i = i + 1;
@@ -138,7 +139,7 @@ fun[exp] encode_limit(
     out.push(49);
     i = 0;
     loop (i < dn) {
-        out.push(bech32_enc_char(from_u8(data5[i])));
+        out.push(bech32_enc_char(detail::from_u8(data5[i])));
         i = i + 1;
     };
     i = 0;
@@ -163,7 +164,7 @@ fun[exp] decode_limit(text: str, max_len: int): Bech32Decoded / CodeError = {
     var[mut] mix_off: int = 0;
     var[mut] i: int = 0;
     loop (i < n) {
-        var c: int = from_u8(raw[i]);
+        var c: int = detail::from_u8(raw[i]);
         if (c == 49) { sep = i; };
         if (c >= 97 and c <= 122) {
             if (has_hi and not has_lo) { mix_off = i; };
@@ -185,12 +186,12 @@ fun[exp] decode_limit(text: str, max_len: int): Bech32Decoded / CodeError = {
     hlow.reserve(sep);
     i = 0;
     loop (i < sep) {
-        var c: int = from_u8(raw[i]);
+        var c: int = detail::from_u8(raw[i]);
         if (c < 33 or c > 126) {
             report err_new(CodeErrorKind::InvalidHrp, i, raw[i]);
         };
         if (c >= 65 and c <= 90) {
-            hlow.push(to_u8(c + 32));
+            hlow.push(detail::to_u8(c + 32));
         } else {
             hlow.push(raw[i]);
         };
@@ -210,7 +211,7 @@ fun[exp] decode_limit(text: str, max_len: int): Bech32Decoded / CodeError = {
     i = sep + 1;
     loop (i < n) {
         var b: u8 = raw[i];
-        var v: u8 = lut[from_u8(b)];
+        var v: u8 = lut[detail::from_u8(b)];
         if (v == 255) {
             report err_new(CodeErrorKind::InvalidByte, i, b);
         };
@@ -262,7 +263,7 @@ fun[exp] convert_bits(
     var[mut] bits: int = 0;
     var[mut] i: int = 0;
     loop (i < n) {
-        var v: int = from_u8(src[i]);
+        var v: int = detail::from_u8(src[i]);
         if (v > max_in) {
             report err_new(CodeErrorKind::InvalidByte, i, src[i]);
         };
@@ -270,13 +271,13 @@ fun[exp] convert_bits(
         bits = bits + from_bits;
         loop (bits >= to_bits) {
             bits = bits - to_bits;
-            out.push(to_u8(.bit_and(.shr(acc, bits), maxv)));
+            out.push(detail::to_u8(.bit_and(.shr(acc, bits), maxv)));
         };
         i = i + 1;
     };
     if (pad) {
         if (bits > 0) {
-            out.push(to_u8(.bit_and(.shl(acc, to_bits - bits), maxv)));
+            out.push(detail::to_u8(.bit_and(.shl(acc, to_bits - bits), maxv)));
         };
     } else {
         if (bits >= from_bits) {
@@ -289,15 +290,28 @@ fun[exp] convert_bits(
     return out;
 };
 
-fun[exp] encode_bytes(hrp: str, raw8[bor]: vec[u8], variant: Bech32Variant): str / CodeError = {
+fun[exp] encode_bytes_limit(
+    hrp: str,
+    raw8[bor]: vec[u8],
+    variant: Bech32Variant,
+    max_len: int,
+): str / CodeError = {
     var data5: vec[u8] = convert_bits(raw8, 8, 5, true) || report;
-    return encode(hrp, [bor]data5, variant) || report;
+    return encode_limit(hrp, [bor]data5, variant, max_len) || report;
+};
+
+fun[exp] decode_bytes_limit(text: str, max_len: int): Bech32Decoded / CodeError = {
+    var dec: Bech32Decoded = decode_limit(text, max_len) || report;
+    var raw8: vec[u8] = convert_bits([bor]dec.data, 5, 8, false) || report;
+    return { hrp = dec.hrp, data = [mov]raw8, variant = dec.variant };
+};
+
+fun[exp] encode_bytes(hrp: str, raw8[bor]: vec[u8], variant: Bech32Variant): str / CodeError = {
+    return encode_bytes_limit(hrp, raw8, variant, STANDARD_MAX_LEN) || report;
 };
 
 fun[exp] decode_bytes(text: str): Bech32Decoded / CodeError = {
-    var dec: Bech32Decoded = decode(text) || report;
-    var raw8: vec[u8] = convert_bits([bor]dec.data, 5, 8, false) || report;
-    return { hrp = dec.hrp, data = [mov]raw8, variant = dec.variant };
+    return decode_bytes_limit(text, STANDARD_MAX_LEN) || report;
 };
 
 fun[exp] validate(text: str): bol = {

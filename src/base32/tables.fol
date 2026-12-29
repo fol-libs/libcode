@@ -18,9 +18,9 @@ fun b32_alpha_tag(a[bor]: Base32Alphabet): int = {
 };
 
 fun b32_enc_char(tag: int, idx: int): u8 = {
-    if (tag == 0) { return to_u8(.str_byte(B32_STD_STR, idx)); };
-    if (tag == 1) { return to_u8(.str_byte(B32_HEX_STR, idx)); };
-    return to_u8(.str_byte(B32_CROCKFORD_STR, idx));
+    if (tag == 0) { return detail::to_u8(.str_byte(B32_STD_STR, idx)); };
+    if (tag == 1) { return detail::to_u8(.str_byte(B32_HEX_STR, idx)); };
+    return detail::to_u8(.str_byte(B32_CROCKFORD_STR, idx));
 };
 
 fun b32_std_dec_cs(): arr[u8, 256] = {
@@ -164,7 +164,7 @@ fun b32_decode_table(alpha[bor]: Base32Alphabet, case_insensitive: bol): arr[u8,
 };
 
 fun crockford_check_char(rem: int): u8 = {
-    return to_u8(.str_byte(B32_CHECK_STR, rem));
+    return detail::to_u8(.str_byte(B32_CHECK_STR, rem));
 };
 
 fun crockford_check_val(b: u8): int = {

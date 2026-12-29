@@ -1,6 +1,7 @@
 // Variable-length integer constants, ZigZag 32/64 codecs, and bijectivity proofs.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 con[exp] QUIC_MAX_VARINT: u64 = 4611686018427387903;
 con[exp] LEB128_MAX_BYTES: int = 10;

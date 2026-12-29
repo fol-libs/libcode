@@ -1,12 +1,13 @@
 // ULID spec: 48-bit timestamp + 80-bit randomness, 26-char Crockford encoding, monotonic clock, and UUID bridge.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 con ULID_MAX_MS: u64 = 281474976710655;
 con ULID_ALPHA: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 fun ulid_enc_char(idx: int): u8 = {
-    return to_u8(.str_byte(ULID_ALPHA, idx));
+    return detail::to_u8(.str_byte(ULID_ALPHA, idx));
 };
 
 fun ulid_dec_table(): arr[u8, 256] = {
@@ -94,7 +95,7 @@ pro[exp] new(): Ulid = {
 };
 
 fun[exp] clock_new(): UlidClock = {
-    return { last_ms = 0, last_rand = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 } };
+    return { last_ms = 0, last_rand = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, initialized = false };
 };
 
 pro[exp] new_monotonic_at(
@@ -105,9 +106,10 @@ pro[exp] new_monotonic_at(
     if (unix_ms > ULID_MAX_MS) {
         report err_new(CodeErrorKind::Overflow, 0, 0);
     };
-    if (unix_ms > clk.last_ms) {
+    if (not clk.initialized or unix_ms > clk.last_ms) {
         clk.last_ms = unix_ms;
         clk.last_rand = rand10;
+        clk.initialized = true;
     } else {
         var[mut] r: arr[u8, 10] = clk.last_rand;
         var[mut] carry: bol = true;
@@ -190,22 +192,22 @@ fun[exp] cmp(a[bor]: Ulid, b[bor]: Ulid): int = {
 };
 
 fun encode_ulid_chars(u[bor]: Ulid): arr[u8, 26] = {
-    var b0: int = from_u8(u.bytes[0]);
-    var b1: int = from_u8(u.bytes[1]);
-    var b2: int = from_u8(u.bytes[2]);
-    var b3: int = from_u8(u.bytes[3]);
-    var b4: int = from_u8(u.bytes[4]);
-    var b5: int = from_u8(u.bytes[5]);
-    var b6: int = from_u8(u.bytes[6]);
-    var b7: int = from_u8(u.bytes[7]);
-    var b8: int = from_u8(u.bytes[8]);
-    var b9: int = from_u8(u.bytes[9]);
-    var b10: int = from_u8(u.bytes[10]);
-    var b11: int = from_u8(u.bytes[11]);
-    var b12: int = from_u8(u.bytes[12]);
-    var b13: int = from_u8(u.bytes[13]);
-    var b14: int = from_u8(u.bytes[14]);
-    var b15: int = from_u8(u.bytes[15]);
+    var b0: int = detail::from_u8(u.bytes[0]);
+    var b1: int = detail::from_u8(u.bytes[1]);
+    var b2: int = detail::from_u8(u.bytes[2]);
+    var b3: int = detail::from_u8(u.bytes[3]);
+    var b4: int = detail::from_u8(u.bytes[4]);
+    var b5: int = detail::from_u8(u.bytes[5]);
+    var b6: int = detail::from_u8(u.bytes[6]);
+    var b7: int = detail::from_u8(u.bytes[7]);
+    var b8: int = detail::from_u8(u.bytes[8]);
+    var b9: int = detail::from_u8(u.bytes[9]);
+    var b10: int = detail::from_u8(u.bytes[10]);
+    var b11: int = detail::from_u8(u.bytes[11]);
+    var b12: int = detail::from_u8(u.bytes[12]);
+    var b13: int = detail::from_u8(u.bytes[13]);
+    var b14: int = detail::from_u8(u.bytes[14]);
+    var b15: int = detail::from_u8(u.bytes[15]);
 
     var[mut] out: arr[u8, 26];
     out[0] = ulid_enc_char(.bit_and(.shr(b0, 5), 7));
@@ -273,7 +275,7 @@ fun[exp] parse(text: str): Ulid / CodeError = {
     var[mut] i: int = 0;
     loop (i < 26) {
         var b: u8 = raw[i];
-        var d: int = from_u8(lut[from_u8(b)]);
+        var d: int = detail::from_u8(lut[detail::from_u8(b)]);
         if (d >= 32) {
             report err_new(CodeErrorKind::InvalidByte, i, b);
         };
@@ -285,23 +287,23 @@ fun[exp] parse(text: str): Ulid / CodeError = {
     };
 
     var[mut] b: arr[u8, 16];
-    b[0] = to_u8(.shl(v[0], 5) + v[1]);
-    b[1] = to_u8(.shl(v[2], 3) + .shr(v[3], 2));
-    b[2] = to_u8(.shl(.bit_and(v[3], 3), 6) + .shl(v[4], 1) + .shr(v[5], 4));
-    b[3] = to_u8(.shl(.bit_and(v[5], 15), 4) + .shr(v[6], 1));
-    b[4] = to_u8(.shl(.bit_and(v[6], 1), 7) + .shl(v[7], 2) + .shr(v[8], 3));
-    b[5] = to_u8(.shl(.bit_and(v[8], 7), 5) + v[9]);
+    b[0] = detail::to_u8(.shl(v[0], 5) + v[1]);
+    b[1] = detail::to_u8(.shl(v[2], 3) + .shr(v[3], 2));
+    b[2] = detail::to_u8(.shl(.bit_and(v[3], 3), 6) + .shl(v[4], 1) + .shr(v[5], 4));
+    b[3] = detail::to_u8(.shl(.bit_and(v[5], 15), 4) + .shr(v[6], 1));
+    b[4] = detail::to_u8(.shl(.bit_and(v[6], 1), 7) + .shl(v[7], 2) + .shr(v[8], 3));
+    b[5] = detail::to_u8(.shl(.bit_and(v[8], 7), 5) + v[9]);
 
-    b[6] = to_u8(.shl(v[10], 3) + .shr(v[11], 2));
-    b[7] = to_u8(.shl(.bit_and(v[11], 3), 6) + .shl(v[12], 1) + .shr(v[13], 4));
-    b[8] = to_u8(.shl(.bit_and(v[13], 15), 4) + .shr(v[14], 1));
-    b[9] = to_u8(.shl(.bit_and(v[14], 1), 7) + .shl(v[15], 2) + .shr(v[16], 3));
-    b[10] = to_u8(.shl(.bit_and(v[16], 7), 5) + v[17]);
+    b[6] = detail::to_u8(.shl(v[10], 3) + .shr(v[11], 2));
+    b[7] = detail::to_u8(.shl(.bit_and(v[11], 3), 6) + .shl(v[12], 1) + .shr(v[13], 4));
+    b[8] = detail::to_u8(.shl(.bit_and(v[13], 15), 4) + .shr(v[14], 1));
+    b[9] = detail::to_u8(.shl(.bit_and(v[14], 1), 7) + .shl(v[15], 2) + .shr(v[16], 3));
+    b[10] = detail::to_u8(.shl(.bit_and(v[16], 7), 5) + v[17]);
 
-    b[11] = to_u8(.shl(v[18], 3) + .shr(v[19], 2));
-    b[12] = to_u8(.shl(.bit_and(v[19], 3), 6) + .shl(v[20], 1) + .shr(v[21], 4));
-    b[13] = to_u8(.shl(.bit_and(v[21], 15), 4) + .shr(v[22], 1));
-    b[14] = to_u8(.shl(.bit_and(v[22], 1), 7) + .shl(v[23], 2) + .shr(v[24], 3));
-    b[15] = to_u8(.shl(.bit_and(v[24], 7), 5) + v[25]);
+    b[11] = detail::to_u8(.shl(v[18], 3) + .shr(v[19], 2));
+    b[12] = detail::to_u8(.shl(.bit_and(v[19], 3), 6) + .shl(v[20], 1) + .shr(v[21], 4));
+    b[13] = detail::to_u8(.shl(.bit_and(v[21], 15), 4) + .shr(v[22], 1));
+    b[14] = detail::to_u8(.shl(.bit_and(v[22], 1), 7) + .shl(v[23], 2) + .shr(v[24], 3));
+    b[15] = detail::to_u8(.shl(.bit_and(v[24], 7), 5) + v[25]);
     return { bytes = b };
 };

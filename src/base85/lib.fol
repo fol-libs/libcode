@@ -1,6 +1,7 @@
 // Base85 (Adobe Ascii85, ZeroMQ Z85 RFC 32, RFC 1924) with static LUTs, 32-bit overflow checks, and proofs.
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 
 con Z85_ALPHA: str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
 con RFC1924_ALPHA: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~";
@@ -19,9 +20,9 @@ fun variant_tag(v[bor]: Base85Variant): int = {
 };
 
 fun b85_enc_char(tag: int, idx: int): u8 = {
-    if (tag == 0) { return to_u8(33 + idx); };
-    if (tag == 1) { return to_u8(.str_byte(Z85_ALPHA, idx)); };
-    return to_u8(.str_byte(RFC1924_ALPHA, idx));
+    if (tag == 0) { return detail::to_u8(33 + idx); };
+    if (tag == 1) { return detail::to_u8(.str_byte(Z85_ALPHA, idx)); };
+    return detail::to_u8(.str_byte(RFC1924_ALPHA, idx));
 };
 
 fun b85_ascii85_dec_lut(): arr[u8, 256] = {
@@ -224,7 +225,7 @@ pro[exp] decode_into(
         if (tag == 0 and is_ascii_ws(b)) {
         } else if (tag == 0 and (b == 122 or b == 121)) {
             if (grp_len != 0) {
-                rollback_vec(out, saved_len);
+                detail::rollback_vec(out, saved_len);
                 report err_new(CodeErrorKind::InvalidByte, i, b);
             };
             var[mut] fill: u8 = 32;
@@ -237,7 +238,7 @@ pro[exp] decode_into(
         } else {
             var v: int = .widen(lut[.widen(b)]);
             if (v == 255) {
-                rollback_vec(out, saved_len);
+                detail::rollback_vec(out, saved_len);
                 report err_new(CodeErrorKind::InvalidByte, i, b);
             };
             if (grp_len == 0) { grp_start = i; };
@@ -246,13 +247,13 @@ pro[exp] decode_into(
             if (grp_len == 5) {
                 var acc: int = (grp[0] * B85_POW4) + (grp[1] * B85_POW3) + (grp[2] * B85_POW2) + (grp[3] * 85) + grp[4];
                 if (acc > B85_MAX_U32) {
-                    rollback_vec(out, saved_len);
+                    detail::rollback_vec(out, saved_len);
                     report err_new(CodeErrorKind::Overflow, grp_start, src[grp_start]);
                 };
-                out.push(to_u8(.shr(acc, 24)));
-                out.push(to_u8(.shr(acc, 16)));
-                out.push(to_u8(.shr(acc, 8)));
-                out.push(to_u8(acc));
+                out.push(detail::to_u8(.shr(acc, 24)));
+                out.push(detail::to_u8(.shr(acc, 16)));
+                out.push(detail::to_u8(.shr(acc, 8)));
+                out.push(detail::to_u8(acc));
                 written = written + 4;
                 grp_len = 0;
             };
@@ -262,7 +263,7 @@ pro[exp] decode_into(
 
     if (grp_len == 0) { return written; };
     if (grp_len == 1 or tag == 1) {
-        rollback_vec(out, saved_len);
+        detail::rollback_vec(out, saved_len);
         report err_new(CodeErrorKind::InvalidLength, grp_start, src[grp_start]);
     };
     var[mut] k: int = grp_len;
@@ -272,13 +273,13 @@ pro[exp] decode_into(
     };
     var acc: int = (grp[0] * B85_POW4) + (grp[1] * B85_POW3) + (grp[2] * B85_POW2) + (grp[3] * 85) + grp[4];
     if (acc > B85_MAX_U32) {
-        rollback_vec(out, saved_len);
+        detail::rollback_vec(out, saved_len);
         report err_new(CodeErrorKind::Overflow, grp_start, src[grp_start]);
     };
     var emit: int = grp_len - 1;
-    out.push(to_u8(.shr(acc, 24)));
-    if (emit >= 2) { out.push(to_u8(.shr(acc, 16))); };
-    if (emit >= 3) { out.push(to_u8(.shr(acc, 8))); };
+    out.push(detail::to_u8(.shr(acc, 24)));
+    if (emit >= 2) { out.push(detail::to_u8(.shr(acc, 16))); };
+    if (emit >= 3) { out.push(detail::to_u8(.shr(acc, 8))); };
     return written + emit;
 };
 
@@ -408,10 +409,10 @@ fun decode_pure(src[bor]: vec[u8], variant: Base85Variant): vec[u8] / CodeError 
                 if (acc > B85_MAX_U32) {
                     report err_new(CodeErrorKind::Overflow, grp_start, src[grp_start]);
                 };
-                out.push(to_u8(.shr(acc, 24)));
-                out.push(to_u8(.shr(acc, 16)));
-                out.push(to_u8(.shr(acc, 8)));
-                out.push(to_u8(acc));
+                out.push(detail::to_u8(.shr(acc, 24)));
+                out.push(detail::to_u8(.shr(acc, 16)));
+                out.push(detail::to_u8(.shr(acc, 8)));
+                out.push(detail::to_u8(acc));
                 grp_len = 0;
             };
         };
@@ -432,9 +433,9 @@ fun decode_pure(src[bor]: vec[u8], variant: Base85Variant): vec[u8] / CodeError 
         report err_new(CodeErrorKind::Overflow, grp_start, src[grp_start]);
     };
     var emit: int = grp_len - 1;
-    out.push(to_u8(.shr(acc, 24)));
-    if (emit >= 2) { out.push(to_u8(.shr(acc, 16))); };
-    if (emit >= 3) { out.push(to_u8(.shr(acc, 8))); };
+    out.push(detail::to_u8(.shr(acc, 24)));
+    if (emit >= 2) { out.push(detail::to_u8(.shr(acc, 16))); };
+    if (emit >= 3) { out.push(detail::to_u8(.shr(acc, 8))); };
     return out;
 };
 

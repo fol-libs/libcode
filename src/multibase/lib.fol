@@ -1,6 +1,7 @@
 // Multiformats Multibase self-describing prefix dispatch (12 canonical prefixes).
 
 use std: pkg = {"std"};
+use detail: loc = {"../detail"};
 use hex: loc = {"../hex"};
 use base64: loc = {"../base64"};
 use base32: loc = {"../base32"};
@@ -49,7 +50,7 @@ fun ascii_lower_str(s: str): str = {
     loop (i < n) {
         var c: int = .widen(src[i]);
         if (c >= 65 and c <= 90) {
-            out.push(to_u8(c + 32));
+            out.push(detail::to_u8(c + 32));
         } else {
             out.push(src[i]);
         };

@@ -37,21 +37,21 @@ pro[exp] quic_encode_into(out[mut, bor]: vec[u8], v: u64): int / CodeError = {
         return 1;
     };
     if (width == 2) {
-        var b0: int = from_u8(u64_extract_byte(v, 1));
-        out.push(to_u8(.bit_or(0x40, b0)));
+        var b0: int = detail::from_u8(u64_extract_byte(v, 1));
+        out.push(detail::to_u8(.bit_or(0x40, b0)));
         out.push(u64_extract_byte(v, 0));
         return 2;
     };
     if (width == 4) {
-        var b0: int = from_u8(u64_extract_byte(v, 3));
-        out.push(to_u8(.bit_or(0x80, b0)));
+        var b0: int = detail::from_u8(u64_extract_byte(v, 3));
+        out.push(detail::to_u8(.bit_or(0x80, b0)));
         out.push(u64_extract_byte(v, 2));
         out.push(u64_extract_byte(v, 1));
         out.push(u64_extract_byte(v, 0));
         return 4;
     };
-    var b0: int = from_u8(u64_extract_byte(v, 7));
-    out.push(to_u8(.bit_or(0xC0, b0)));
+    var b0: int = detail::from_u8(u64_extract_byte(v, 7));
+    out.push(detail::to_u8(.bit_or(0xC0, b0)));
     out.push(u64_extract_byte(v, 6));
     out.push(u64_extract_byte(v, 5));
     out.push(u64_extract_byte(v, 4));
@@ -74,21 +74,21 @@ fun[exp] quic_encode(v: u64): vec[u8] / CodeError = {
         return out;
     };
     if (width == 2) {
-        var b0: int = from_u8(u64_extract_byte(v, 1));
-        out.push(to_u8(.bit_or(0x40, b0)));
+        var b0: int = detail::from_u8(u64_extract_byte(v, 1));
+        out.push(detail::to_u8(.bit_or(0x40, b0)));
         out.push(u64_extract_byte(v, 0));
         return out;
     };
     if (width == 4) {
-        var b0: int = from_u8(u64_extract_byte(v, 3));
-        out.push(to_u8(.bit_or(0x80, b0)));
+        var b0: int = detail::from_u8(u64_extract_byte(v, 3));
+        out.push(detail::to_u8(.bit_or(0x80, b0)));
         out.push(u64_extract_byte(v, 2));
         out.push(u64_extract_byte(v, 1));
         out.push(u64_extract_byte(v, 0));
         return out;
     };
-    var b0: int = from_u8(u64_extract_byte(v, 7));
-    out.push(to_u8(.bit_or(0xC0, b0)));
+    var b0: int = detail::from_u8(u64_extract_byte(v, 7));
+    out.push(detail::to_u8(.bit_or(0xC0, b0)));
     out.push(u64_extract_byte(v, 6));
     out.push(u64_extract_byte(v, 5));
     out.push(u64_extract_byte(v, 4));
@@ -109,7 +109,7 @@ fun[exp] quic_decode_at(buf[bor]: vec[u8], offset: int): VarintResult / CodeErro
     if (offset + need > n) {
         report err_new(CodeErrorKind::UnexpectedEof, n, 0);
     };
-    var top6: u8 = to_u8(.bit_and(from_u8(first), 63));
+    var top6: u8 = detail::to_u8(.bit_and(detail::from_u8(first), 63));
     var[mut] acc: u64 = .widen(top6);
     var[mut] i: int = 1;
     loop (i < need) {
