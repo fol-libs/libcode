@@ -1,0 +1,307 @@
+// Base58 (Bitcoin, Flickr, Ripple) and Base58Check (4-byte double-SHA256) codecs.
+
+use std: pkg = {"std"};
+
+con B58_BTC_STR: str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+con B58_FLICKR_STR: str = "123456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
+con B58_RIPPLE_STR: str = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz";
+
+fun b58_alpha_tag(a[bor]: Base58Alphabet): int = {
+    when(a) {
+        is(Base58Alphabet::Bitcoin) { return 0; }
+        is(Base58Alphabet::Flickr) { return 1; }
+        is(Base58Alphabet::Ripple) { return 2; }
+    };
+};
+
+fun b58_encode_table(alpha[bor]: Base58Alphabet): arr[u8, 58] = {
+    var tag: int = b58_alpha_tag(alpha);
+    var[mut] alpha_str: str = B58_BTC_STR;
+    if (tag == 1) {
+        alpha_str = B58_FLICKR_STR;
+    } else if (tag == 2) {
+        alpha_str = B58_RIPPLE_STR;
+    };
+    var src: vec[u8] = .str_bytes(alpha_str);
+    var[mut] t: arr[u8, 58];
+    var[mut] i: int = 0;
+    loop (i < 58) {
+        t[i] = src[i];
+        i = i + 1;
+    };
+    return t;
+};
+
+fun b58_decode_table(alpha[bor]: Base58Alphabet): arr[u8, 256] = {
+    var[mut] t: arr[u8, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        t[i] = 255;
+        i = i + 1;
+    };
+    var enc: arr[u8, 58] = b58_encode_table(alpha);
+    i = 0;
+    loop (i < 58) {
+        t[.widen(enc[i])] = .narrow(i) || 0;
+        i = i + 1;
+    };
+    return t;
+};
+
+pro[exp] encode_into(out[mut, bor]: vec[u8], data[bor]: vec[u8], alpha: Base58Alphabet): non = {
+    var n: int = .len(data);
+    if (n == 0) { return; };
+    var enc: arr[u8, 58] = b58_encode_table([bor]alpha);
+    var[mut] zeros: int = 0;
+    loop (zeros < n and data[zeros] == 0) {
+        zeros = zeros + 1;
+    };
+    var size: int = (((n - zeros) * 138) / 100) + 1;
+    var[mut] digits: vec[u8] = {};
+    digits.reserve(size);
+    var[mut] k: int = 0;
+    loop (k < size) {
+        digits.push(0);
+        k = k + 1;
+    };
+    var[mut] length: int = 0;
+    var[mut] i: int = zeros;
+    loop (i < n) {
+        var[mut] carry: int = .widen(data[i]);
+        var[mut] j: int = 0;
+        loop (j < length or carry != 0) {
+            carry = carry + (from_u8(digits[j]) * 256);
+            digits[j] = to_u8(carry % 58);
+            carry = carry / 58;
+            j = j + 1;
+        };
+        length = j;
+        i = i + 1;
+    };
+    out.reserve(.len(out) + zeros + length);
+    k = 0;
+    loop (k < zeros) {
+        out.push(enc[0]);
+        k = k + 1;
+    };
+    var[mut] p: int = length - 1;
+    loop (p >= 0) {
+        out.push(enc[.widen(digits[p])]);
+        p = p - 1;
+    };
+    return;
+};
+
+pro[exp] decode_into(
+    out[mut, bor]: vec[u8],
+    src[bor]: vec[u8],
+    alpha: Base58Alphabet,
+): int / CodeError = {
+    var saved_len: int = .len(out);
+    var n: int = .len(src);
+    if (n == 0) { return 0; };
+    var enc: arr[u8, 58] = b58_encode_table([bor]alpha);
+    var lut: arr[u8, 256] = b58_decode_table([bor]alpha);
+    var zero_ch: u8 = enc[0];
+    var[mut] zeros: int = 0;
+    loop (zeros < n and src[zeros] == zero_ch) {
+        zeros = zeros + 1;
+    };
+    var size: int = (((n - zeros) * 733) / 1000) + 1;
+    var[mut] b256: vec[u8] = {};
+    b256.reserve(size);
+    var[mut] k: int = 0;
+    loop (k < size) {
+        b256.push(0);
+        k = k + 1;
+    };
+    var[mut] length: int = 0;
+    var[mut] i: int = zeros;
+    loop (i < n) {
+        var b: u8 = src[i];
+        var v: int = .widen(lut[.widen(b)]);
+        if (v == 255) {
+            rollback_vec(out, saved_len);
+            report err_new(CodeErrorKind::InvalidByte, i, b);
+        };
+        var[mut] carry: int = v;
+        var[mut] j: int = 0;
+        loop (j < length or carry != 0) {
+            carry = carry + (from_u8(b256[j]) * 58);
+            b256[j] = to_u8(carry % 256);
+            carry = carry / 256;
+            j = j + 1;
+        };
+        length = j;
+        i = i + 1;
+    };
+    var written: int = zeros + length;
+    out.reserve(saved_len + written);
+    k = 0;
+    loop (k < zeros) {
+        out.push(0);
+        k = k + 1;
+    };
+    var[mut] p: int = length - 1;
+    loop (p >= 0) {
+        out.push(b256[p]);
+        p = p - 1;
+    };
+    return written;
+};
+
+fun[exp] encode_with(data[bor]: vec[u8], alpha: Base58Alphabet): str = {
+    var n: int = .len(data);
+    if (n == 0) { return ""; };
+    var enc: arr[u8, 58] = b58_encode_table([bor]alpha);
+    var[mut] zeros: int = 0;
+    loop (zeros < n and data[zeros] == 0) {
+        zeros = zeros + 1;
+    };
+    var size: int = (((n - zeros) * 138) / 100) + 1;
+    var[mut] digits: vec[u8] = {};
+    digits.reserve(size);
+    var[mut] k: int = 0;
+    loop (k < size) {
+        digits.push(0);
+        k = k + 1;
+    };
+    var[mut] length: int = 0;
+    var[mut] i: int = zeros;
+    loop (i < n) {
+        var[mut] carry: int = .widen(data[i]);
+        var[mut] j: int = 0;
+        loop (j < length or carry != 0) {
+            carry = carry + (from_u8(digits[j]) * 256);
+            digits[j] = to_u8(carry % 58);
+            carry = carry / 58;
+            j = j + 1;
+        };
+        length = j;
+        i = i + 1;
+    };
+    var[mut] out: vec[u8] = {};
+    out.reserve(zeros + length);
+    k = 0;
+    loop (k < zeros) {
+        out.push(enc[0]);
+        k = k + 1;
+    };
+    var[mut] p: int = length - 1;
+    loop (p >= 0) {
+        out.push(enc[.widen(digits[p])]);
+        p = p - 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] decode_with(text: str, alpha: Base58Alphabet): vec[u8] / CodeError = {
+    var src: vec[u8] = .str_bytes(text);
+    var n: int = .len(src);
+    var[mut] out: vec[u8] = {};
+    if (n == 0) { return out; };
+    var enc: arr[u8, 58] = b58_encode_table([bor]alpha);
+    var lut: arr[u8, 256] = b58_decode_table([bor]alpha);
+    var zero_ch: u8 = enc[0];
+    var[mut] zeros: int = 0;
+    loop (zeros < n and src[zeros] == zero_ch) {
+        zeros = zeros + 1;
+    };
+    var size: int = (((n - zeros) * 733) / 1000) + 1;
+    var[mut] b256: vec[u8] = {};
+    b256.reserve(size);
+    var[mut] k: int = 0;
+    loop (k < size) {
+        b256.push(0);
+        k = k + 1;
+    };
+    var[mut] length: int = 0;
+    var[mut] i: int = zeros;
+    loop (i < n) {
+        var b: u8 = src[i];
+        var v: int = .widen(lut[.widen(b)]);
+        if (v == 255) {
+            report err_new(CodeErrorKind::InvalidByte, i, b);
+        };
+        var[mut] carry: int = v;
+        var[mut] j: int = 0;
+        loop (j < length or carry != 0) {
+            carry = carry + (from_u8(b256[j]) * 58);
+            b256[j] = to_u8(carry % 256);
+            carry = carry / 256;
+            j = j + 1;
+        };
+        length = j;
+        i = i + 1;
+    };
+    out.reserve(zeros + length);
+    k = 0;
+    loop (k < zeros) {
+        out.push(0);
+        k = k + 1;
+    };
+    var[mut] p: int = length - 1;
+    loop (p >= 0) {
+        out.push(b256[p]);
+        p = p - 1;
+    };
+    return out;
+};
+
+fun[exp] encode(data[bor]: vec[u8]): str = {
+    return encode_with(data, Base58Alphabet::Bitcoin);
+};
+
+fun[exp] decode(text: str): vec[u8] / CodeError = {
+    return decode_with(text, Base58Alphabet::Bitcoin) || report;
+};
+
+fun[exp] encode_check(data[bor]: vec[u8]): str = {
+    var n: int = .len(data);
+    var chk: vec[u8] = double_sha256_bytes(data);
+    var[mut] buf: vec[u8] = {};
+    buf.reserve(n + 4);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        buf.push(data[i]);
+        i = i + 1;
+    };
+    buf.push(chk[0]);
+    buf.push(chk[1]);
+    buf.push(chk[2]);
+    buf.push(chk[3]);
+    return encode([bor]buf);
+};
+
+fun[exp] decode_check(text: str): vec[u8] / CodeError = {
+    var raw: vec[u8] = decode(text) || report;
+    var n: int = .len(raw);
+    if (n < 4) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var payload_len: int = n - 4;
+    var[mut] payload: vec[u8] = {};
+    payload.reserve(payload_len);
+    var[mut] i: int = 0;
+    loop (i < payload_len) {
+        payload.push(raw[i]);
+        i = i + 1;
+    };
+    var expected: vec[u8] = double_sha256_bytes([bor]payload);
+    if (not bytes_eq_ct([bor]raw, payload_len, [bor]expected, 0, 4)) {
+        report err_new(CodeErrorKind::InvalidChecksum, payload_len, raw[payload_len]);
+    };
+    return payload;
+};
+
+fun[exp] validate(text: str, alpha: Base58Alphabet): bol = {
+    var src: vec[u8] = .str_bytes(text);
+    var lut: arr[u8, 256] = b58_decode_table([bor]alpha);
+    var n: int = .len(src);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (lut[.widen(src[i])] == 255) { return false; };
+        i = i + 1;
+    };
+    return true;
+};

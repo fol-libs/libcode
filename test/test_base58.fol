@@ -1,0 +1,90 @@
+// Phase 3 tests: Base58 (BTC/Flickr/Ripple), Base58Check, error offsets, and rollback.
+
+pro[] test_b58_err(
+    label: str,
+    input: str,
+    want_kind: libcode::CodeErrorKind,
+    want_off: int,
+    want_byte: u8,
+): int = {
+    var _dec: vec[u8] = libcode::base58::decode(input) || on(e) {
+        var ok: bol = libcode::err_kind_eq([bor]e.kind, [bor]want_kind)
+        and e.offset == want_off
+        and e.byte_val == want_byte;
+        return expect_true(label, ok);
+    };
+    return expect_true(label, false);
+};
+
+pro[] run_base58_tests(): int = {
+    var[mut] bad: int = 0;
+    var empty: vec[u8] = {};
+
+    // Standard and libself Base58BTC vectors
+    var v_libself: vec[u8] = { 0, 0, 1, 2, 3, 4, 5, 255 };
+    bad = bad + expect_true("b58 libself encode", libcode::base58::encode([bor]v_libself) == "11W7LcU3Q");
+    var d_libself: vec[u8] = libcode::base58::decode("11W7LcU3Q") || [cln]empty;
+    bad = bad + expect_true("b58 libself decode", libcode::bytes_eq([bor]v_libself, [bor]d_libself));
+
+    var v_hw: vec[u8] = .str_bytes("Hello World!");
+    bad = bad + expect_true("b58 Hello World!", libcode::base58::encode([bor]v_hw) == "2NEpo7TZRRrLZSi2U");
+    var d_hw: vec[u8] = libcode::base58::decode("2NEpo7TZRRrLZSi2U") || [cln]empty;
+    bad = bad + expect_true("b58 dec Hello World!", .str_from_bytes(d_hw) == "Hello World!");
+
+    var v_lead: vec[u8] = { 0, 0, 40, 127, 180, 205 };
+    bad = bad + expect_true("b58 leading zeros 11233QC4", libcode::base58::encode([bor]v_lead) == "11233QC4");
+    var d_lead: vec[u8] = libcode::base58::decode("11233QC4") || [cln]empty;
+    bad = bad + expect_true("b58 dec 11233QC4", libcode::bytes_eq([bor]v_lead, [bor]d_lead));
+
+    var v_zeros: vec[u8] = { 0, 0, 0, 0 };
+    bad = bad + expect_true("b58 all zeros 1111", libcode::base58::encode([bor]v_zeros) == "1111");
+    var d_zeros: vec[u8] = libcode::base58::decode("1111") || [cln]empty;
+    bad = bad + expect_true("b58 dec 1111", libcode::bytes_eq([bor]v_zeros, [bor]d_zeros));
+    bad = bad + expect_true("b58 empty", libcode::base58::encode([bor]empty) == "");
+
+    // Flickr and Ripple alphabets
+    var f_enc: str = libcode::base58::encode_with([bor]v_hw, libcode::Base58Alphabet::Flickr);
+    var f_dec: vec[u8] = libcode::base58::decode_with(f_enc, libcode::Base58Alphabet::Flickr) || [cln]empty;
+    bad = bad + expect_true("b58 flickr roundtrip", libcode::bytes_eq([bor]v_hw, [bor]f_dec));
+
+    var r_enc: str = libcode::base58::encode_with([bor]v_lead, libcode::Base58Alphabet::Ripple);
+    var r_dec: vec[u8] = libcode::base58::decode_with(r_enc, libcode::Base58Alphabet::Ripple) || [cln]empty;
+    bad = bad + expect_true("b58 ripple roundtrip", libcode::bytes_eq([bor]v_lead, [bor]r_dec));
+
+    // Excluded characters 0, O, I, l with exact offsets
+    bad = bad + test_b58_err("b58 reject 0 at offset 0", "0abc", libcode::CodeErrorKind::InvalidByte, 0, 48);
+    bad = bad + test_b58_err("b58 reject O at offset 1", "aObc", libcode::CodeErrorKind::InvalidByte, 1, 79);
+    bad = bad + test_b58_err("b58 reject I at offset 2", "abIc", libcode::CodeErrorKind::InvalidByte, 2, 73);
+    bad = bad + test_b58_err("b58 reject l at offset 3", "abcl", libcode::CodeErrorKind::InvalidByte, 3, 108);
+    bad = bad + expect_true("b58 validate",
+        libcode::base58::validate("11W7LcU3Q", libcode::Base58Alphabet::Bitcoin)
+        and not libcode::base58::validate("110OIl", libcode::Base58Alphabet::Bitcoin));
+
+    // Base58Check: Bitcoin genesis P2PKH payload + single-char corruption check
+    var p2pkh: vec[u8] = libcode::hex::decode("0062e907b15cbf27d5425399ebf6f0fb50ebb88f18") || [cln]empty;
+    var b58chk: str = libcode::base58::encode_check([bor]p2pkh);
+    bad = bad + expect_true("b58check genesis P2PKH", b58chk == "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
+    var chk_dec: vec[u8] = libcode::base58::decode_check(b58chk) || [cln]empty;
+    bad = bad + expect_true("b58check decode genesis", libcode::bytes_eq([bor]p2pkh, [bor]chk_dec));
+
+    var[mut] bad_chk_ok: bol = false;
+    var _bad_chk: vec[u8] = libcode::base58::decode_check("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb") || on(e) {
+        bad_chk_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidChecksum);
+        [cln]empty
+    };
+    bad = bad + expect_true("b58check flipped char -> InvalidChecksum", bad_chk_ok);
+
+    // Zero-alloc encode_into and decode_into rollback
+    var[mut] enc_buf: vec[u8] = { 91 };
+    libcode::base58::encode_into([mut, bor]enc_buf, [bor]v_libself, libcode::Base58Alphabet::Bitcoin);
+    enc_buf.push(93);
+    bad = bad + expect_true("b58 encode_into", .str_from_bytes(enc_buf) == "[11W7LcU3Q]");
+
+    var[mut] rb_buf: vec[u8] = { 222, 173 };
+    var bad_src: vec[u8] = .str_bytes("11W70cU3Q");
+    var rb_fail: bol = check(libcode::base58::decode_into([mut, bor]rb_buf, [bor]bad_src, libcode::Base58Alphabet::Bitcoin));
+    var sentinel: vec[u8] = { 222, 173 };
+    bad = bad + expect_true("b58 decode_into rollback", rb_fail and libcode::bytes_eq([bor]rb_buf, [bor]sentinel));
+
+    return bad;
+};

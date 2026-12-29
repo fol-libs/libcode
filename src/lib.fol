@@ -5,5 +5,8 @@ use std: pkg = {"std"};
 use[exp] hex: loc = {"hex"};
 use[exp] base64: loc = {"base64"};
 use[exp] base32: loc = {"base32"};
+use[exp] base58: loc = {"base58"};
+use[exp] base85: loc = {"base85"};
+use[exp] multibase: loc = {"multibase"};
 
 con[exp] VERSION: str = "0.1.0";

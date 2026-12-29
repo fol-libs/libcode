@@ -1,0 +1,234 @@
+// Multiformats Multibase self-describing prefix dispatch (12 canonical prefixes).
+
+use std: pkg = {"std"};
+use hex: loc = {"../hex"};
+use base64: loc = {"../base64"};
+use base32: loc = {"../base32"};
+use base58: loc = {"../base58"};
+
+fun[exp] prefix_of(enc: MultibaseEncoding): u8 = {
+    when(enc) {
+        is(MultibaseEncoding::Base16Lower) { return 102; }
+        is(MultibaseEncoding::Base16Upper) { return 70; }
+        is(MultibaseEncoding::Base32Lower) { return 98; }
+        is(MultibaseEncoding::Base32Upper) { return 66; }
+        is(MultibaseEncoding::Base32HexLower) { return 118; }
+        is(MultibaseEncoding::Base32HexUpper) { return 86; }
+        is(MultibaseEncoding::Base58Btc) { return 122; }
+        is(MultibaseEncoding::Base58Flickr) { return 90; }
+        is(MultibaseEncoding::Base64) { return 109; }
+        is(MultibaseEncoding::Base64Pad) { return 77; }
+        is(MultibaseEncoding::Base64Url) { return 117; }
+        is(MultibaseEncoding::Base64UrlPad) { return 85; }
+    };
+};
+
+fun[exp] encoding_from_prefix(prefix: u8): MultibaseEncoding / CodeError = {
+    var c: int = .widen(prefix);
+    if (c == 102) { return MultibaseEncoding::Base16Lower; };
+    if (c == 70) { return MultibaseEncoding::Base16Upper; };
+    if (c == 98) { return MultibaseEncoding::Base32Lower; };
+    if (c == 66) { return MultibaseEncoding::Base32Upper; };
+    if (c == 118) { return MultibaseEncoding::Base32HexLower; };
+    if (c == 86) { return MultibaseEncoding::Base32HexUpper; };
+    if (c == 122) { return MultibaseEncoding::Base58Btc; };
+    if (c == 90) { return MultibaseEncoding::Base58Flickr; };
+    if (c == 109) { return MultibaseEncoding::Base64; };
+    if (c == 77) { return MultibaseEncoding::Base64Pad; };
+    if (c == 117) { return MultibaseEncoding::Base64Url; };
+    if (c == 85) { return MultibaseEncoding::Base64UrlPad; };
+    report err_new(CodeErrorKind::UnsupportedPrefix, 0, prefix);
+};
+
+fun ascii_lower_str(s: str): str = {
+    var src: vec[u8] = .str_bytes(s);
+    var n: int = .len(src);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var c: int = .widen(src[i]);
+        if (c >= 65 and c <= 90) {
+            out.push(to_u8(c + 32));
+        } else {
+            out.push(src[i]);
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun check_case_bytes(src[bor]: vec[u8], start: int, reject_upper: bol): non / CodeError = {
+    var n: int = .len(src);
+    var[mut] i: int = start;
+    loop (i < n) {
+        var c: int = .widen(src[i]);
+        if (reject_upper and c >= 65 and c <= 90) {
+            report err_new(CodeErrorKind::InvalidByte, i, src[i]);
+        };
+        if (not reject_upper and c >= 97 and c <= 122) {
+            report err_new(CodeErrorKind::InvalidByte, i, src[i]);
+        };
+        i = i + 1;
+    };
+    return;
+};
+
+fun shift_err(e: CodeError): CodeError = {
+    return err_new(e.kind, e.offset + 1, e.byte_val);
+};
+
+fun prepend_prefix(p: u8, body: str): str = {
+    var b: vec[u8] = .str_bytes(body);
+    var n: int = .len(b);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n + 1);
+    out.push(p);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        out.push(b[i]);
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun b32_cfg_unpadded(alpha: Base32Alphabet, ci: bol): Base32Config = {
+    return {
+        alphabet = alpha,
+        encode_pad = false,
+        pad_mode = PadMode::None,
+        canonical_bits = true,
+        case_insensitive = ci,
+        ignore_hyphens = false,
+    };
+};
+
+fun[exp] encode(enc: MultibaseEncoding, data[bor]: vec[u8]): str = {
+    var p: u8 = prefix_of(enc);
+    when(enc) {
+        is(MultibaseEncoding::Base16Lower) {
+            return prepend_prefix(p, hex::encode(data));
+        }
+        is(MultibaseEncoding::Base16Upper) {
+            return prepend_prefix(p, hex::encode_upper(data));
+        }
+        is(MultibaseEncoding::Base32Lower) {
+            var cfg: Base32Config = b32_cfg_unpadded(Base32Alphabet::Standard, false);
+            return prepend_prefix(p, ascii_lower_str(base32::encode_with(data, [bor]cfg)));
+        }
+        is(MultibaseEncoding::Base32Upper) {
+            var cfg: Base32Config = b32_cfg_unpadded(Base32Alphabet::Standard, false);
+            return prepend_prefix(p, base32::encode_with(data, [bor]cfg));
+        }
+        is(MultibaseEncoding::Base32HexLower) {
+            var cfg: Base32Config = b32_cfg_unpadded(Base32Alphabet::Hex, false);
+            return prepend_prefix(p, ascii_lower_str(base32::encode_with(data, [bor]cfg)));
+        }
+        is(MultibaseEncoding::Base32HexUpper) {
+            var cfg: Base32Config = b32_cfg_unpadded(Base32Alphabet::Hex, false);
+            return prepend_prefix(p, base32::encode_with(data, [bor]cfg));
+        }
+        is(MultibaseEncoding::Base58Btc) {
+            return prepend_prefix(p, base58::encode(data));
+        }
+        is(MultibaseEncoding::Base58Flickr) {
+            return prepend_prefix(p, base58::encode_with(data, Base58Alphabet::Flickr));
+        }
+        is(MultibaseEncoding::Base64) {
+            var cfg: Base64Config = base64::cfg_standard_no_pad();
+            return prepend_prefix(p, base64::encode_with(data, [bor]cfg));
+        }
+        is(MultibaseEncoding::Base64Pad) {
+            return prepend_prefix(p, base64::encode(data));
+        }
+        is(MultibaseEncoding::Base64Url) {
+            return prepend_prefix(p, base64::encode_url_no_pad(data));
+        }
+        is(MultibaseEncoding::Base64UrlPad) {
+            return prepend_prefix(p, base64::encode_url(data));
+        }
+    };
+};
+
+fun decode_payload(enc: MultibaseEncoding, raw[bor]: vec[u8], body: str): vec[u8] / CodeError = {
+    when(enc) {
+        is(MultibaseEncoding::Base16Lower) {
+            check_case_bytes(raw, 1, true) || report;
+            return hex::decode(body) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base16Upper) {
+            check_case_bytes(raw, 1, false) || report;
+            return hex::decode(body) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base32Lower) {
+            check_case_bytes(raw, 1, true) || report;
+            var cfg: Base32Config = b32_cfg_unpadded(Base32Alphabet::Standard, true);
+            return base32::decode_with(body, [bor]cfg) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base32Upper) {
+            var cfg: Base32Config = b32_cfg_unpadded(Base32Alphabet::Standard, false);
+            return base32::decode_with(body, [bor]cfg) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base32HexLower) {
+            check_case_bytes(raw, 1, true) || report;
+            var cfg: Base32Config = b32_cfg_unpadded(Base32Alphabet::Hex, true);
+            return base32::decode_with(body, [bor]cfg) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base32HexUpper) {
+            var cfg: Base32Config = b32_cfg_unpadded(Base32Alphabet::Hex, false);
+            return base32::decode_with(body, [bor]cfg) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base58Btc) {
+            return base58::decode(body) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base58Flickr) {
+            return base58::decode_with(body, Base58Alphabet::Flickr) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base64) {
+            var cfg: Base64Config = base64::cfg_standard_no_pad();
+            return base64::decode_with(body, [bor]cfg) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base64Pad) {
+            return base64::decode(body) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base64Url) {
+            return base64::decode_url_no_pad(body) || on(e) { report shift_err(e); };
+        }
+        is(MultibaseEncoding::Base64UrlPad) {
+            return base64::decode_url(body) || on(e) { report shift_err(e); };
+        }
+    };
+};
+
+fun[exp] decode(text: str): MultibaseDecoded / CodeError = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    if (n == 0) {
+        report err_new(CodeErrorKind::InvalidLength, 0, 0);
+    };
+    var p: u8 = raw[0];
+    var enc: MultibaseEncoding = encoding_from_prefix(p) || report;
+    var[mut] body_bytes: vec[u8] = {};
+    body_bytes.reserve(n - 1);
+    var[mut] i: int = 1;
+    loop (i < n) {
+        body_bytes.push(raw[i]);
+        i = i + 1;
+    };
+    var body: str = .str_from_bytes(body_bytes);
+    var decoded: vec[u8] = decode_payload(enc, [bor]raw, body) || report;
+    return { encoding = enc, prefix = p, bytes = [mov]decoded };
+};
+
+fun[exp] decode_with_expected(text: str, expected: MultibaseEncoding): vec[u8] / CodeError = {
+    var raw: vec[u8] = .str_bytes(text);
+    if (.len(raw) == 0) {
+        report err_new(CodeErrorKind::InvalidLength, 0, 0);
+    };
+    var want_p: u8 = prefix_of(expected);
+    if (raw[0] != want_p) {
+        report err_new(CodeErrorKind::UnsupportedPrefix, 0, raw[0]);
+    };
+    var res: MultibaseDecoded = decode(text) || report;
+    return res.bytes;
+};

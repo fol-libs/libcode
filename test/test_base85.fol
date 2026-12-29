@@ -1,0 +1,101 @@
+// Phase 3 tests: Base85 (Ascii85, Z85, RFC 1924), 32-bit overflow checks, and rollback.
+
+pro[] run_base85_tests(): int = {
+    var[mut] bad: int = 0;
+    var empty: vec[u8] = {};
+
+    // ZeroMQ RFC 32 Z85 vector
+    var z85_in: vec[u8] = { 134, 79, 210, 111, 181, 89, 247, 91 };
+    var z85_enc: str = libcode::base85::encode_z85([bor]z85_in) || "";
+    bad = bad + expect_true("z85 HelloWorld encode", z85_enc == "HelloWorld");
+    var z85_dec: vec[u8] = libcode::base85::decode_z85("HelloWorld") || [cln]empty;
+    bad = bad + expect_true("z85 HelloWorld decode", libcode::bytes_eq([bor]z85_in, [bor]z85_dec));
+    var z85_len: int = libcode::base85::z85_encoded_len(8) || -1;
+    bad = bad + expect_true("z85_encoded_len 8->10", z85_len == 10);
+    bad = bad + expect_true("z85_encoded_len rejects non-mult-4", check(libcode::base85::z85_encoded_len(5)));
+    bad = bad + expect_true("z85 decode rejects non-mult-5", check(libcode::base85::decode_z85("Hello!")));
+
+    // Ascii85 classic vectors, framing, z/y shortcuts, and partials 1/2/3
+    var man_in: vec[u8] = .str_bytes("Man ");
+    bad = bad + expect_true("ascii85 Man -> 9jqo^", libcode::base85::encode_ascii85([bor]man_in, false) == "9jqo^");
+    bad = bad + expect_true("ascii85 framed", libcode::base85::encode_ascii85([bor]man_in, true) == "<~9jqo^~>");
+    var man_dec: vec[u8] = libcode::base85::decode_ascii85("<~ 9j\nqo^ ~>") || [cln]empty;
+    bad = bad + expect_true("ascii85 framed+ws decode", .str_from_bytes(man_dec) == "Man ");
+
+    var hobbes: vec[u8] = .str_bytes("Man is distinguished, not only by his reason, but by this singular passion from other animals, which is a lust of the mind, that by a perseverance of delight in the continued and indefatigable generation of knowledge, exceeds the short vehemence of any carnal pleasure.");
+    var hobbes_enc: str = libcode::base85::encode_ascii85([bor]hobbes, false);
+    var hobbes_want: str = "9jqo^BlbD-BleB1DJ+*+F(f,q/0JhKF<GL>Cj@.4Gp$d7F!,L7@<6@)/0JDEF<G%<+EV:2F!,O<DJ+*.@<*K0@<6L(Df-\\0Ec5e;DffZ(EZee.Bl.9pF\"AGXBPCsi+DGm>@3BB/F*&OCAfu2/AKYi(DIb:@FD,*)+C]U=@3BN#EcYf8ATD3s@q?d$AftVqCh[NqF<G:8+EV:.+Cf>-FD5W8ARlolDIal(DId<j@<?3r@:F%a+D58'ATD4$Bl@l3De:,-DJs`8ARoFb/0JMK@qB4^F!,R<AKZ&-DfTqBG%G>uD.RTpAKYo'+CT/5+Cei#DII?(E,9)oF*2M7/c";
+    bad = bad + expect_true("ascii85 Hobbes Leviathan encode", hobbes_enc == hobbes_want);
+    var hobbes_dec: vec[u8] = libcode::base85::decode_ascii85(hobbes_want) || [cln]empty;
+    bad = bad + expect_true("ascii85 Hobbes Leviathan decode", libcode::bytes_eq([bor]hobbes, [bor]hobbes_dec));
+
+    var zeros4: vec[u8] = { 0, 0, 0, 0 };
+    bad = bad + expect_true("ascii85 [0,0,0,0] -> z", libcode::base85::encode_ascii85([bor]zeros4, false) == "z");
+    var z_dec: vec[u8] = libcode::base85::decode_ascii85("z") || [cln]empty;
+    bad = bad + expect_true("ascii85 z -> [0,0,0,0]", libcode::bytes_eq([bor]zeros4, [bor]z_dec));
+    var spaces4: vec[u8] = { 32, 32, 32, 32 };
+    var y_dec: vec[u8] = libcode::base85::decode_ascii85("y") || [cln]empty;
+    bad = bad + expect_true("ascii85 y -> [32,32,32,32]", libcode::bytes_eq([bor]spaces4, [bor]y_dec));
+
+    var p1: vec[u8] = { 0 };
+    var p2: vec[u8] = { 0, 0 };
+    var p3: vec[u8] = { 1, 2, 3 };
+    var p1_dec: vec[u8] = libcode::base85::decode_ascii85("!!") || [cln]empty;
+    var p2_dec: vec[u8] = libcode::base85::decode_ascii85(libcode::base85::encode_ascii85([bor]p2, false)) || [cln]empty;
+    var p3_dec: vec[u8] = libcode::base85::decode_ascii85(libcode::base85::encode_ascii85([bor]p3, false)) || [cln]empty;
+    bad = bad + expect_true("ascii85 partial 1 zero never emits z", libcode::base85::encode_ascii85([bor]p1, false) == "!!");
+    bad = bad + expect_true("ascii85 partial 1 roundtrip", libcode::bytes_eq([bor]p1, [bor]p1_dec));
+    bad = bad + expect_true("ascii85 partial 2 roundtrip", libcode::bytes_eq([bor]p2, [bor]p2_dec));
+    bad = bad + expect_true("ascii85 partial 3 roundtrip", libcode::bytes_eq([bor]p3, [bor]p3_dec));
+
+    // Mid-group z rejection
+    var[mut] midz_ok: bol = false;
+    var _midz: vec[u8] = libcode::base85::decode_ascii85("9jzqo") || on(e) {
+        midz_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidByte) and e.offset == 2;
+        [cln]empty
+    };
+    bad = bad + expect_true("ascii85 mid-group z rejected", midz_ok);
+
+    // 32-bit exact max (0xFFFFFFFF) vs overflow (0xFFFFFFFF + 1)
+    var max_u32: vec[u8] = { 255, 255, 255, 255 };
+    var max_dec: vec[u8] = libcode::base85::decode_ascii85("s8W-!") || [cln]empty;
+    bad = bad + expect_true("ascii85 max u32 == s8W-!", libcode::base85::encode_ascii85([bor]max_u32, false) == "s8W-!");
+    bad = bad + expect_true("ascii85 decode s8W-! == 0xFFFFFFFF", libcode::bytes_eq([bor]max_u32, [bor]max_dec));
+    var[mut] a85_ovf_ok: bol = false;
+    var _a85_ovf: vec[u8] = libcode::base85::decode_ascii85("s8W-\"") || on(e) {
+        a85_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow) and e.offset == 0;
+        [cln]empty
+    };
+    bad = bad + expect_true("ascii85 0xFFFFFFFF+1 -> Overflow", a85_ovf_ok);
+
+    bad = bad + expect_true("z85 max u32 == %nSc0", (libcode::base85::encode_z85([bor]max_u32) || "") == "%nSc0");
+    var[mut] z85_ovf_ok: bol = false;
+    var _z85_ovf: vec[u8] = libcode::base85::decode_z85("%nSc1") || on(e) {
+        z85_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow) and e.offset == 0;
+        [cln]empty
+    };
+    bad = bad + expect_true("z85 %nSc1 -> Overflow", z85_ovf_ok);
+
+    // RFC 1924 4-byte chunk vectors, max u32, overflow, and roundtrip
+    bad = bad + expect_true("rfc1924 Man -> O<`^z", libcode::base85::encode_rfc1924([bor]man_in) == "O<`^z");
+    bad = bad + expect_true("rfc1924 max u32 == |NsC0", libcode::base85::encode_rfc1924([bor]max_u32) == "|NsC0");
+    var[mut] rfc_ovf_ok: bol = false;
+    var _rfc_ovf: vec[u8] = libcode::base85::decode_rfc1924("|NsC1") || on(e) {
+        rfc_ovf_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::Overflow) and e.offset == 0;
+        [cln]empty
+    };
+    bad = bad + expect_true("rfc1924 |NsC1 -> Overflow", rfc_ovf_ok);
+    var rfc_in: vec[u8] = { 16, 128, 0, 0, 0, 0, 0, 0, 0, 8, 8, 0, 32, 12, 65, 122 };
+    var rfc_enc: str = libcode::base85::encode_rfc1924([bor]rfc_in);
+    var rfc_dec: vec[u8] = libcode::base85::decode_rfc1924(rfc_enc) || [cln]empty;
+    bad = bad + expect_true("rfc1924 decode roundtrip", libcode::bytes_eq([bor]rfc_in, [bor]rfc_dec));
+
+    // Transactional rollback on decode_into error
+    var[mut] rb_buf: vec[u8] = { 222, 173 };
+    var bad_z85: vec[u8] = .str_bytes("Hello%nSc1");
+    var rb_fail: bol = check(libcode::base85::decode_into([mut, bor]rb_buf, [bor]bad_z85, libcode::Base85Variant::Z85));
+    var sentinel: vec[u8] = { 222, 173 };
+    bad = bad + expect_true("base85 decode_into rollback", rb_fail and libcode::bytes_eq([bor]rb_buf, [bor]sentinel));
+
+    return bad;
+};

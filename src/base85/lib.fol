@@ -1,0 +1,439 @@
+// Base85 (Adobe Ascii85, ZeroMQ Z85 RFC 32, RFC 1924) codecs with 32-bit overflow checks and proofs.
+
+use std: pkg = {"std"};
+
+con Z85_ALPHA: str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
+con RFC1924_ALPHA: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~";
+
+con B85_POW4: int = 52200625;
+con B85_POW3: int = 614125;
+con B85_POW2: int = 7225;
+con B85_MAX_U32: int = 4294967295;
+
+fun variant_tag(v[bor]: Base85Variant): int = {
+    when(v) {
+        is(Base85Variant::Ascii85) { return 0; }
+        is(Base85Variant::Z85) { return 1; }
+        is(Base85Variant::Rfc1924) { return 2; }
+    };
+};
+
+fun b85_encode_table(v[bor]: Base85Variant): arr[u8, 85] = {
+    var tag: int = variant_tag(v);
+    var[mut] t: arr[u8, 85];
+    if (tag == 0) {
+        var[mut] i: int = 0;
+        loop (i < 85) {
+            t[i] = .narrow(33 + i) || 33;
+            i = i + 1;
+        };
+        return t;
+    };
+    var[mut] alpha_str: str = RFC1924_ALPHA;
+    if (tag == 1) { alpha_str = Z85_ALPHA; };
+    var src: vec[u8] = .str_bytes(alpha_str);
+    var[mut] i: int = 0;
+    loop (i < 85) {
+        t[i] = src[i];
+        i = i + 1;
+    };
+    return t;
+};
+
+fun b85_decode_table(v[bor]: Base85Variant): arr[u8, 256] = {
+    var[mut] t: arr[u8, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        t[i] = 255;
+        i = i + 1;
+    };
+    var enc: arr[u8, 85] = b85_encode_table(v);
+    i = 0;
+    loop (i < 85) {
+        t[.widen(enc[i])] = .narrow(i) || 0;
+        i = i + 1;
+    };
+    return t;
+};
+
+fun is_ascii_ws(b: u8): bol = {
+    var c: int = .widen(b);
+    return c == 32 or c == 9 or c == 10 or c == 11 or c == 12 or c == 13;
+};
+
+fun z85_encoded_len_raw(byte_len: int): int = {
+    if (byte_len <= 0) { return 0; };
+    return (byte_len / 4) * 5;
+};
+
+fun[exp] z85_encoded_len(byte_len: int): int / CodeError = {
+    if (byte_len < 0 or byte_len % 4 != 0) {
+        report err_new(CodeErrorKind::InvalidLength, byte_len, 0);
+    };
+    return z85_encoded_len_raw(byte_len);
+};
+
+pro[exp] encode_into(
+    out[mut, bor]: vec[u8],
+    data[bor]: vec[u8],
+    variant: Base85Variant,
+    framed: bol,
+): non / CodeError = {
+    var tag: int = variant_tag([bor]variant);
+    var n: int = .len(data);
+    if (tag == 1 and n % 4 != 0) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var enc: arr[u8, 85] = b85_encode_table([bor]variant);
+    out.reserve(.len(out) + (((n + 3) / 4) * 5) + 4);
+    if (tag == 0 and framed) {
+        out.push(60);
+        out.push(126);
+    };
+    var[mut] i: int = 0;
+    loop (i + 4 <= n) {
+        var b0: int = .widen(data[i]);
+        var b1: int = .widen(data[i + 1]);
+        var b2: int = .widen(data[i + 2]);
+        var b3: int = .widen(data[i + 3]);
+        var acc: int = .shl(b0, 24) + .shl(b1, 16) + .shl(b2, 8) + b3;
+        if (tag == 0 and acc == 0) {
+            out.push(122);
+        } else {
+            var d0: int = acc / B85_POW4;
+            var r0: int = acc % B85_POW4;
+            var d1: int = r0 / B85_POW3;
+            var r1: int = r0 % B85_POW3;
+            var d2: int = r1 / B85_POW2;
+            var r2: int = r1 % B85_POW2;
+            var d3: int = r2 / 85;
+            var d4: int = r2 % 85;
+            out.push(enc[d0]);
+            out.push(enc[d1]);
+            out.push(enc[d2]);
+            out.push(enc[d3]);
+            out.push(enc[d4]);
+        };
+        i = i + 4;
+    };
+    var rem: int = n - i;
+    if (rem > 0) {
+        var b0: int = .widen(data[i]);
+        var[mut] b1: int = 0;
+        var[mut] b2: int = 0;
+        if (rem >= 2) { b1 = .widen(data[i + 1]); };
+        if (rem >= 3) { b2 = .widen(data[i + 2]); };
+        var acc: int = .shl(b0, 24) + .shl(b1, 16) + .shl(b2, 8);
+        var d0: int = acc / B85_POW4;
+        var r0: int = acc % B85_POW4;
+        var d1: int = r0 / B85_POW3;
+        var r1: int = r0 % B85_POW3;
+        var d2: int = r1 / B85_POW2;
+        var r2: int = r1 % B85_POW2;
+        var d3: int = r2 / 85;
+        out.push(enc[d0]);
+        out.push(enc[d1]);
+        if (rem >= 2) { out.push(enc[d2]); };
+        if (rem >= 3) { out.push(enc[d3]); };
+    };
+    if (tag == 0 and framed) {
+        out.push(126);
+        out.push(62);
+    };
+    return;
+};
+
+pro[exp] decode_into(
+    out[mut, bor]: vec[u8],
+    src[bor]: vec[u8],
+    variant: Base85Variant,
+): int / CodeError = {
+    var saved_len: int = .len(out);
+    var tag: int = variant_tag([bor]variant);
+    var n: int = .len(src);
+    var[mut] start: int = 0;
+    var[mut] end_ex: int = n;
+
+    if (tag == 0) {
+        loop (start < end_ex and is_ascii_ws(src[start])) {
+            start = start + 1;
+        };
+        loop (end_ex > start and is_ascii_ws(src[end_ex - 1])) {
+            end_ex = end_ex - 1;
+        };
+        if (start + 2 <= end_ex and src[start] == 60 and src[start + 1] == 126) {
+            if (start + 4 > end_ex or src[end_ex - 2] != 126 or src[end_ex - 1] != 62) {
+                report err_new(CodeErrorKind::UnexpectedEof, end_ex, 0);
+            };
+            start = start + 2;
+            end_ex = end_ex - 2;
+        };
+    };
+
+    if (tag == 1 and (end_ex - start) % 5 != 0) {
+        report err_new(CodeErrorKind::InvalidLength, end_ex - start, 0);
+    };
+
+    var lut: arr[u8, 256] = b85_decode_table([bor]variant);
+    out.reserve(saved_len + ((((end_ex - start) + 4) / 5) * 4));
+
+    var[mut] grp: arr[int, 5] = { 0, 0, 0, 0, 0 };
+    var[mut] grp_len: int = 0;
+    var[mut] grp_start: int = 0;
+    var[mut] written: int = 0;
+    var[mut] i: int = start;
+
+    loop (i < end_ex) {
+        var b: u8 = src[i];
+        if (tag == 0 and is_ascii_ws(b)) {
+        } else if (tag == 0 and (b == 122 or b == 121)) {
+            if (grp_len != 0) {
+                rollback_vec(out, saved_len);
+                report err_new(CodeErrorKind::InvalidByte, i, b);
+            };
+            var[mut] fill: u8 = 32;
+            if (b == 122) { fill = 0; };
+            out.push(fill);
+            out.push(fill);
+            out.push(fill);
+            out.push(fill);
+            written = written + 4;
+        } else {
+            var v: int = .widen(lut[.widen(b)]);
+            if (v == 255) {
+                rollback_vec(out, saved_len);
+                report err_new(CodeErrorKind::InvalidByte, i, b);
+            };
+            if (grp_len == 0) { grp_start = i; };
+            grp[grp_len] = v;
+            grp_len = grp_len + 1;
+            if (grp_len == 5) {
+                var acc: int = (grp[0] * B85_POW4) + (grp[1] * B85_POW3) + (grp[2] * B85_POW2) + (grp[3] * 85) + grp[4];
+                if (acc > B85_MAX_U32) {
+                    rollback_vec(out, saved_len);
+                    report err_new(CodeErrorKind::Overflow, grp_start, src[grp_start]);
+                };
+                out.push(to_u8(.shr(acc, 24)));
+                out.push(to_u8(.shr(acc, 16)));
+                out.push(to_u8(.shr(acc, 8)));
+                out.push(to_u8(acc));
+                written = written + 4;
+                grp_len = 0;
+            };
+        };
+        i = i + 1;
+    };
+
+    if (grp_len == 0) { return written; };
+    if (grp_len == 1 or tag == 1) {
+        rollback_vec(out, saved_len);
+        report err_new(CodeErrorKind::InvalidLength, grp_start, src[grp_start]);
+    };
+    var[mut] k: int = grp_len;
+    loop (k < 5) {
+        grp[k] = 84;
+        k = k + 1;
+    };
+    var acc: int = (grp[0] * B85_POW4) + (grp[1] * B85_POW3) + (grp[2] * B85_POW2) + (grp[3] * 85) + grp[4];
+    if (acc > B85_MAX_U32) {
+        rollback_vec(out, saved_len);
+        report err_new(CodeErrorKind::Overflow, grp_start, src[grp_start]);
+    };
+    var emit: int = grp_len - 1;
+    out.push(to_u8(.shr(acc, 24)));
+    if (emit >= 2) { out.push(to_u8(.shr(acc, 16))); };
+    if (emit >= 3) { out.push(to_u8(.shr(acc, 8))); };
+    return written + emit;
+};
+
+fun encode_pure(data[bor]: vec[u8], variant: Base85Variant, framed: bol): str / CodeError = {
+    var tag: int = variant_tag([bor]variant);
+    var n: int = .len(data);
+    if (tag == 1 and n % 4 != 0) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var enc: arr[u8, 85] = b85_encode_table([bor]variant);
+    var[mut] out: vec[u8] = {};
+    out.reserve((((n + 3) / 4) * 5) + 4);
+    if (tag == 0 and framed) {
+        out.push(60);
+        out.push(126);
+    };
+    var[mut] i: int = 0;
+    loop (i + 4 <= n) {
+        var b0: int = .widen(data[i]);
+        var b1: int = .widen(data[i + 1]);
+        var b2: int = .widen(data[i + 2]);
+        var b3: int = .widen(data[i + 3]);
+        var acc: int = .shl(b0, 24) + .shl(b1, 16) + .shl(b2, 8) + b3;
+        if (tag == 0 and acc == 0) {
+            out.push(122);
+        } else {
+            var d0: int = acc / B85_POW4;
+            var r0: int = acc % B85_POW4;
+            var d1: int = r0 / B85_POW3;
+            var r1: int = r0 % B85_POW3;
+            var d2: int = r1 / B85_POW2;
+            var r2: int = r1 % B85_POW2;
+            var d3: int = r2 / 85;
+            var d4: int = r2 % 85;
+            out.push(enc[d0]);
+            out.push(enc[d1]);
+            out.push(enc[d2]);
+            out.push(enc[d3]);
+            out.push(enc[d4]);
+        };
+        i = i + 4;
+    };
+    var rem: int = n - i;
+    if (rem > 0) {
+        var b0: int = .widen(data[i]);
+        var[mut] b1: int = 0;
+        var[mut] b2: int = 0;
+        if (rem >= 2) { b1 = .widen(data[i + 1]); };
+        if (rem >= 3) { b2 = .widen(data[i + 2]); };
+        var acc: int = .shl(b0, 24) + .shl(b1, 16) + .shl(b2, 8);
+        var d0: int = acc / B85_POW4;
+        var r0: int = acc % B85_POW4;
+        var d1: int = r0 / B85_POW3;
+        var r1: int = r0 % B85_POW3;
+        var d2: int = r1 / B85_POW2;
+        var r2: int = r1 % B85_POW2;
+        var d3: int = r2 / 85;
+        out.push(enc[d0]);
+        out.push(enc[d1]);
+        if (rem >= 2) { out.push(enc[d2]); };
+        if (rem >= 3) { out.push(enc[d3]); };
+    };
+    if (tag == 0 and framed) {
+        out.push(126);
+        out.push(62);
+    };
+    return .str_from_bytes(out);
+};
+
+fun decode_pure(src[bor]: vec[u8], variant: Base85Variant): vec[u8] / CodeError = {
+    var tag: int = variant_tag([bor]variant);
+    var n: int = .len(src);
+    var[mut] start: int = 0;
+    var[mut] end_ex: int = n;
+
+    if (tag == 0) {
+        loop (start < end_ex and is_ascii_ws(src[start])) {
+            start = start + 1;
+        };
+        loop (end_ex > start and is_ascii_ws(src[end_ex - 1])) {
+            end_ex = end_ex - 1;
+        };
+        if (start + 2 <= end_ex and src[start] == 60 and src[start + 1] == 126) {
+            if (start + 4 > end_ex or src[end_ex - 2] != 126 or src[end_ex - 1] != 62) {
+                report err_new(CodeErrorKind::UnexpectedEof, end_ex, 0);
+            };
+            start = start + 2;
+            end_ex = end_ex - 2;
+        };
+    };
+
+    if (tag == 1 and (end_ex - start) % 5 != 0) {
+        report err_new(CodeErrorKind::InvalidLength, end_ex - start, 0);
+    };
+
+    var lut: arr[u8, 256] = b85_decode_table([bor]variant);
+    var[mut] out: vec[u8] = {};
+    out.reserve((((end_ex - start) + 4) / 5) * 4);
+
+    var[mut] grp: arr[int, 5] = { 0, 0, 0, 0, 0 };
+    var[mut] grp_len: int = 0;
+    var[mut] grp_start: int = 0;
+    var[mut] i: int = start;
+
+    loop (i < end_ex) {
+        var b: u8 = src[i];
+        if (tag == 0 and is_ascii_ws(b)) {
+        } else if (tag == 0 and (b == 122 or b == 121)) {
+            if (grp_len != 0) {
+                report err_new(CodeErrorKind::InvalidByte, i, b);
+            };
+            var[mut] fill: u8 = 32;
+            if (b == 122) { fill = 0; };
+            out.push(fill);
+            out.push(fill);
+            out.push(fill);
+            out.push(fill);
+        } else {
+            var v: int = .widen(lut[.widen(b)]);
+            if (v == 255) {
+                report err_new(CodeErrorKind::InvalidByte, i, b);
+            };
+            if (grp_len == 0) { grp_start = i; };
+            grp[grp_len] = v;
+            grp_len = grp_len + 1;
+            if (grp_len == 5) {
+                var acc: int = (grp[0] * B85_POW4) + (grp[1] * B85_POW3) + (grp[2] * B85_POW2) + (grp[3] * 85) + grp[4];
+                if (acc > B85_MAX_U32) {
+                    report err_new(CodeErrorKind::Overflow, grp_start, src[grp_start]);
+                };
+                out.push(to_u8(.shr(acc, 24)));
+                out.push(to_u8(.shr(acc, 16)));
+                out.push(to_u8(.shr(acc, 8)));
+                out.push(to_u8(acc));
+                grp_len = 0;
+            };
+        };
+        i = i + 1;
+    };
+
+    if (grp_len == 0) { return out; };
+    if (grp_len == 1 or tag == 1) {
+        report err_new(CodeErrorKind::InvalidLength, grp_start, src[grp_start]);
+    };
+    var[mut] k: int = grp_len;
+    loop (k < 5) {
+        grp[k] = 84;
+        k = k + 1;
+    };
+    var acc: int = (grp[0] * B85_POW4) + (grp[1] * B85_POW3) + (grp[2] * B85_POW2) + (grp[3] * 85) + grp[4];
+    if (acc > B85_MAX_U32) {
+        report err_new(CodeErrorKind::Overflow, grp_start, src[grp_start]);
+    };
+    var emit: int = grp_len - 1;
+    out.push(to_u8(.shr(acc, 24)));
+    if (emit >= 2) { out.push(to_u8(.shr(acc, 16))); };
+    if (emit >= 3) { out.push(to_u8(.shr(acc, 8))); };
+    return out;
+};
+
+fun[exp] encode_ascii85(data[bor]: vec[u8], framed: bol): str = {
+    return encode_pure(data, Base85Variant::Ascii85, framed) || "";
+};
+
+fun[exp] decode_ascii85(text: str): vec[u8] / CodeError = {
+    var src: vec[u8] = .str_bytes(text);
+    return decode_pure([bor]src, Base85Variant::Ascii85) || report;
+};
+
+fun[exp] encode_z85(data[bor]: vec[u8]): str / CodeError = {
+    return encode_pure(data, Base85Variant::Z85, false) || report;
+};
+
+fun[exp] decode_z85(text: str): vec[u8] / CodeError = {
+    var src: vec[u8] = .str_bytes(text);
+    return decode_pure([bor]src, Base85Variant::Z85) || report;
+};
+
+fun[exp] encode_rfc1924(data[bor]: vec[u8]): str = {
+    return encode_pure(data, Base85Variant::Rfc1924, false) || "";
+};
+
+fun[exp] decode_rfc1924(text: str): vec[u8] / CodeError = {
+    var src: vec[u8] = .str_bytes(text);
+    return decode_pure([bor]src, Base85Variant::Rfc1924) || report;
+};
+
+thm[exp] z85_encoded_len_mult5(n: int):
+0 <= n and n <= 1000000 and n % 4 == 0 ->
+z85_encoded_len_raw(n) >= 0 and z85_encoded_len_raw(n) % 5 == 0 = prf {
+    fix h;
+    unf z85_encoded_len_raw;
+    lia;
+};

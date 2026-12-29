@@ -1,0 +1,78 @@
+// Phase 3 tests: Multibase 12 prefixes, case enforcement, did:key interop, and error cases.
+
+pro[] test_mb_roundtrip(label: str, enc: libcode::MultibaseEncoding, want_prefix: u8, payload[bor]: vec[u8]): int = {
+    var encoded: str = libcode::multibase::encode(enc, payload);
+    var p_ok: bol = libcode::multibase::prefix_of(enc) == want_prefix;
+    var empty: vec[u8] = {};
+    var dec: libcode::MultibaseDecoded = libcode::multibase::decode(encoded) || on(_e) {
+        return expect_true(label, false);
+    };
+    var dec_exp: vec[u8] = libcode::multibase::decode_with_expected(encoded, enc) || [cln]empty;
+    var ok: bol = p_ok
+    and dec.prefix == want_prefix
+    and libcode::bytes_eq(payload, [bor]dec.bytes)
+    and libcode::bytes_eq(payload, [bor]dec_exp);
+    return expect_true(label, ok);
+};
+
+pro[] run_multibase_tests(): int = {
+    var[mut] bad: int = 0;
+    var empty: vec[u8] = {};
+    var sample: vec[u8] = { 0, 1, 2, 251, 255, 191, 102, 111, 111, 98, 97, 114 };
+
+    bad = bad + test_mb_roundtrip("mb f Base16Lower", libcode::MultibaseEncoding::Base16Lower, 102, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb F Base16Upper", libcode::MultibaseEncoding::Base16Upper, 70, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb b Base32Lower", libcode::MultibaseEncoding::Base32Lower, 98, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb B Base32Upper", libcode::MultibaseEncoding::Base32Upper, 66, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb v Base32HexLower", libcode::MultibaseEncoding::Base32HexLower, 118, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb V Base32HexUpper", libcode::MultibaseEncoding::Base32HexUpper, 86, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb z Base58Btc", libcode::MultibaseEncoding::Base58Btc, 122, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb Z Base58Flickr", libcode::MultibaseEncoding::Base58Flickr, 90, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb m Base64", libcode::MultibaseEncoding::Base64, 109, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb M Base64Pad", libcode::MultibaseEncoding::Base64Pad, 77, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb u Base64Url", libcode::MultibaseEncoding::Base64Url, 117, [bor]sample);
+    bad = bad + test_mb_roundtrip("mb U Base64UrlPad", libcode::MultibaseEncoding::Base64UrlPad, 85, [bor]sample);
+
+    // W3C did:key Ed25519 interop: z + [0xed, 0x01, 32-byte pubkey] -> starts with "z6Mk"
+    var[mut] did_payload: vec[u8] = { 237, 1 };
+    var[mut] i: int = 0;
+    loop (i < 32) {
+        did_payload.push(libcode::to_u8(i + 1));
+        i = i + 1;
+    };
+    var did_msid: str = libcode::multibase::encode(libcode::MultibaseEncoding::Base58Btc, [bor]did_payload);
+    bad = bad + expect_true("mb did:key Ed25519 starts with z6Mk", std::strn::starts_with(did_msid, "z6Mk"));
+    var did_dec: vec[u8] = libcode::multibase::decode_with_expected(did_msid, libcode::MultibaseEncoding::Base58Btc) || [cln]empty;
+    bad = bad + expect_true("mb did:key Ed25519 roundtrip", libcode::bytes_eq([bor]did_payload, [bor]did_dec));
+
+    // Case sensitivity on lowercase vs uppercase prefixes
+    bad = bad + expect_true("mb f rejects uppercase hex", check(libcode::multibase::decode("f666F")));
+    bad = bad + expect_true("mb F rejects lowercase hex", check(libcode::multibase::decode("F666f")));
+    bad = bad + expect_true("mb b rejects uppercase b32", check(libcode::multibase::decode("bMZXW6")));
+    bad = bad + expect_true("mb B rejects lowercase b32", check(libcode::multibase::decode("Bmzxw6")));
+
+    // Unknown prefix, empty string, and expected-encoding mismatch
+    var mb_fallback: libcode::MultibaseDecoded = {
+        encoding = libcode::MultibaseEncoding::Base58Btc,
+        prefix = 0,
+        bytes = [cln]empty,
+    };
+    var[mut] unk_ok: bol = false;
+    var _unk: libcode::MultibaseDecoded = libcode::multibase::decode("?abc") || on(e) {
+        unk_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::UnsupportedPrefix)
+        and e.offset == 0
+        and e.byte_val == 63;
+        mb_fallback
+    };
+    bad = bad + expect_true("mb unknown prefix '?' -> UnsupportedPrefix", unk_ok);
+    bad = bad + expect_true("mb empty -> InvalidLength", check(libcode::multibase::decode("")));
+
+    var[mut] mis_ok: bol = false;
+    var _mis: vec[u8] = libcode::multibase::decode_with_expected("f666f", libcode::MultibaseEncoding::Base58Btc) || on(e) {
+        mis_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::UnsupportedPrefix);
+        [cln]empty
+    };
+    bad = bad + expect_true("mb decode_with_expected mismatch", mis_ok);
+
+    return bad;
+};
