@@ -70,7 +70,7 @@ pro[exp] encode_into(out[mut, bor]: vec[u8], data[bor]: vec[u8], cfg[bor]: Base3
     var n: int = .len(data);
     if (n == 0) { return; };
     out.reserve(.len(out) + encoded_len(n, cfg.encode_pad));
-    var enc: arr[u8, 32] = b32_encode_table([bor]cfg.alphabet);
+    var atag: int = b32_alpha_tag([bor]cfg.alphabet);
     var[mut] i: int = 0;
     loop (i + 5 <= n) {
         var b0: int = .widen(data[i]);
@@ -78,14 +78,14 @@ pro[exp] encode_into(out[mut, bor]: vec[u8], data[bor]: vec[u8], cfg[bor]: Base3
         var b2: int = .widen(data[i + 2]);
         var b3: int = .widen(data[i + 3]);
         var b4: int = .widen(data[i + 4]);
-        out.push(enc[.bit_and(.shr(b0, 3), 31)]);
-        out.push(enc[.bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))]);
-        out.push(enc[.bit_and(.shr(b1, 1), 31)]);
-        out.push(enc[.bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))]);
-        out.push(enc[.bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))]);
-        out.push(enc[.bit_and(.shr(b3, 2), 31)]);
-        out.push(enc[.bit_or(.shl(.bit_and(b3, 3), 3), .shr(b4, 5))]);
-        out.push(enc[.bit_and(b4, 31)]);
+        out.push(b32_enc_char(atag, .bit_and(.shr(b0, 3), 31)));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))));
+        out.push(b32_enc_char(atag, .bit_and(.shr(b1, 1), 31)));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))));
+        out.push(b32_enc_char(atag, .bit_and(.shr(b3, 2), 31)));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b3, 3), 3), .shr(b4, 5))));
+        out.push(b32_enc_char(atag, .bit_and(b4, 31)));
         i = i + 5;
     };
     var rem: int = n - i;
@@ -97,21 +97,21 @@ pro[exp] encode_into(out[mut, bor]: vec[u8], data[bor]: vec[u8], cfg[bor]: Base3
         if (rem >= 2) { b1 = .widen(data[i + 1]); };
         if (rem >= 3) { b2 = .widen(data[i + 2]); };
         if (rem >= 4) { b3 = .widen(data[i + 3]); };
-        out.push(enc[.bit_and(.shr(b0, 3), 31)]);
-        out.push(enc[.bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))]);
+        out.push(b32_enc_char(atag, .bit_and(.shr(b0, 3), 31)));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))));
         var[mut] emit: int = 2;
         if (rem >= 2) {
-            out.push(enc[.bit_and(.shr(b1, 1), 31)]);
-            out.push(enc[.bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))]);
+            out.push(b32_enc_char(atag, .bit_and(.shr(b1, 1), 31)));
+            out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))));
             emit = 4;
         };
         if (rem >= 3) {
-            out.push(enc[.bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))]);
+            out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))));
             emit = 5;
         };
         if (rem >= 4) {
-            out.push(enc[.bit_and(.shr(b3, 2), 31)]);
-            out.push(enc[.shl(.bit_and(b3, 3), 3)]);
+            out.push(b32_enc_char(atag, .bit_and(.shr(b3, 2), 31)));
+            out.push(b32_enc_char(atag, .shl(.bit_and(b3, 3), 3)));
             emit = 7;
         };
         if (cfg.encode_pad) {
@@ -132,7 +132,7 @@ pro[exp] decode_into(
     var saved_len: int = .len(out);
     var n: int = .len(src);
     if (n == 0) { return 0; };
-    var lut: arr[u8, 256] = b32_decode_table([bor]cfg.alphabet, cfg.case_insensitive, cfg.ignore_hyphens);
+    var lut: arr[u8, 256] = b32_decode_table([bor]cfg.alphabet, cfg.case_insensitive);
     var pmode: int = pad_mode_tag([bor]cfg.pad_mode);
     out.reserve(saved_len + (((n + 7) / 8) * 5));
 
@@ -148,8 +148,8 @@ pro[exp] decode_into(
     loop (i < n) {
         var b: u8 = src[i];
         var v: int = .widen(lut[.widen(b)]);
-        if (v == 253) {
-        } else if (v == 255) {
+        if (v == 253 and cfg.ignore_hyphens) {
+        } else if (v == 255 or v == 253) {
             rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::InvalidByte, i, b);
         } else if (v == 254) {
@@ -251,7 +251,7 @@ fun[exp] encode_with(data[bor]: vec[u8], cfg[bor]: Base32Config): str = {
     if (n == 0) { return ""; };
     var[mut] out: vec[u8] = {};
     out.reserve(encoded_len(n, cfg.encode_pad));
-    var enc: arr[u8, 32] = b32_encode_table([bor]cfg.alphabet);
+    var atag: int = b32_alpha_tag([bor]cfg.alphabet);
     var[mut] i: int = 0;
     loop (i + 5 <= n) {
         var b0: int = .widen(data[i]);
@@ -259,14 +259,14 @@ fun[exp] encode_with(data[bor]: vec[u8], cfg[bor]: Base32Config): str = {
         var b2: int = .widen(data[i + 2]);
         var b3: int = .widen(data[i + 3]);
         var b4: int = .widen(data[i + 4]);
-        out.push(enc[.bit_and(.shr(b0, 3), 31)]);
-        out.push(enc[.bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))]);
-        out.push(enc[.bit_and(.shr(b1, 1), 31)]);
-        out.push(enc[.bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))]);
-        out.push(enc[.bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))]);
-        out.push(enc[.bit_and(.shr(b3, 2), 31)]);
-        out.push(enc[.bit_or(.shl(.bit_and(b3, 3), 3), .shr(b4, 5))]);
-        out.push(enc[.bit_and(b4, 31)]);
+        out.push(b32_enc_char(atag, .bit_and(.shr(b0, 3), 31)));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))));
+        out.push(b32_enc_char(atag, .bit_and(.shr(b1, 1), 31)));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))));
+        out.push(b32_enc_char(atag, .bit_and(.shr(b3, 2), 31)));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b3, 3), 3), .shr(b4, 5))));
+        out.push(b32_enc_char(atag, .bit_and(b4, 31)));
         i = i + 5;
     };
     var rem: int = n - i;
@@ -278,21 +278,21 @@ fun[exp] encode_with(data[bor]: vec[u8], cfg[bor]: Base32Config): str = {
         if (rem >= 2) { b1 = .widen(data[i + 1]); };
         if (rem >= 3) { b2 = .widen(data[i + 2]); };
         if (rem >= 4) { b3 = .widen(data[i + 3]); };
-        out.push(enc[.bit_and(.shr(b0, 3), 31)]);
-        out.push(enc[.bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))]);
+        out.push(b32_enc_char(atag, .bit_and(.shr(b0, 3), 31)));
+        out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))));
         var[mut] emit: int = 2;
         if (rem >= 2) {
-            out.push(enc[.bit_and(.shr(b1, 1), 31)]);
-            out.push(enc[.bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))]);
+            out.push(b32_enc_char(atag, .bit_and(.shr(b1, 1), 31)));
+            out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))));
             emit = 4;
         };
         if (rem >= 3) {
-            out.push(enc[.bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))]);
+            out.push(b32_enc_char(atag, .bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))));
             emit = 5;
         };
         if (rem >= 4) {
-            out.push(enc[.bit_and(.shr(b3, 2), 31)]);
-            out.push(enc[.shl(.bit_and(b3, 3), 3)]);
+            out.push(b32_enc_char(atag, .bit_and(.shr(b3, 2), 31)));
+            out.push(b32_enc_char(atag, .shl(.bit_and(b3, 3), 3)));
             emit = 7;
         };
         if (cfg.encode_pad) {
@@ -325,7 +325,7 @@ fun[exp] decode_with(text: str, cfg[bor]: Base32Config): vec[u8] / CodeError = {
     var n: int = .len(src);
     var[mut] out: vec[u8] = {};
     if (n == 0) { return out; };
-    var lut: arr[u8, 256] = b32_decode_table([bor]cfg.alphabet, cfg.case_insensitive, cfg.ignore_hyphens);
+    var lut: arr[u8, 256] = b32_decode_table([bor]cfg.alphabet, cfg.case_insensitive);
     var pmode: int = pad_mode_tag([bor]cfg.pad_mode);
     out.reserve(((n + 7) / 8) * 5);
 
@@ -340,8 +340,8 @@ fun[exp] decode_with(text: str, cfg[bor]: Base32Config): vec[u8] / CodeError = {
     loop (i < n) {
         var b: u8 = src[i];
         var v: int = .widen(lut[.widen(b)]);
-        if (v == 253) {
-        } else if (v == 255) {
+        if (v == 253 and cfg.ignore_hyphens) {
+        } else if (v == 255 or v == 253) {
             report err_new(CodeErrorKind::InvalidByte, i, b);
         } else if (v == 254) {
             if (pmode == 1) {
@@ -441,17 +441,16 @@ fun[exp] decode_crockford(text: str): vec[u8] / CodeError = {
 };
 
 fun[exp] encode_crockford_u64(val: u64, with_check: bol): str = {
-    var enc: arr[u8, 32] = b32_encode_table([bor]Base32Alphabet::Crockford);
     var[mut] rev: vec[u8] = {};
     rev.reserve(16);
     var[mut] v: u64 = val;
     if (v == 0) {
-        rev.push(enc[0]);
+        rev.push(b32_enc_char(2, 0));
     } else {
         loop (v > 0) {
             var digit_u64: u64 = v % 32;
             var digit: int = .narrow(digit_u64) || 0;
-            rev.push(enc[digit]);
+            rev.push(b32_enc_char(2, digit));
             v = v / 32;
         };
     };
@@ -491,7 +490,7 @@ fun[exp] decode_crockford_u64(text: str, with_check: bol): u64 / CodeError = {
     };
     var[mut] data_len: int = count;
     if (with_check) { data_len = count - 1; };
-    var lut: arr[u8, 256] = b32_decode_table([bor]Base32Alphabet::Crockford, true, false);
+    var lut: arr[u8, 256] = b32_crock_dec_ci();
     var max_before_mul: u64 = 576460752303423487;
     var[mut] acc: u64 = 0;
     i = 0;

@@ -123,5 +123,26 @@ pro[] run_bech32_tests(): int = {
     };
     bad = bad + expect_true("bech32 convert_bits non-zero pad -> NonCanonical", pad_nc_ok);
 
+    // 32-byte and 64-byte high-bit convert_bits roundtrips (no signed-shift overflow)
+    var[mut] raw32: vec[u8] = {};
+    var[mut] k32: int = 0;
+    loop (k32 < 32) {
+        raw32.push(255);
+        k32 = k32 + 1;
+    };
+    var d5_32: vec[u8] = libcode::bech32::convert_bits([bor]raw32, 8, 5, true) || [cln]empty;
+    var rt_32: vec[u8] = libcode::bech32::convert_bits([bor]d5_32, 5, 8, false) || [cln]empty;
+    bad = bad + expect_true("bech32 convert_bits 32B 0xFF roundtrip", libcode::bytes_eq([bor]raw32, [bor]rt_32));
+
+    var[mut] raw64: vec[u8] = {};
+    var[mut] k64: int = 0;
+    loop (k64 < 64) {
+        raw64.push(libcode::to_u8(255 - (k64 % 3)));
+        k64 = k64 + 1;
+    };
+    var d5_64: vec[u8] = libcode::bech32::convert_bits([bor]raw64, 8, 5, true) || [cln]empty;
+    var rt_64: vec[u8] = libcode::bech32::convert_bits([bor]d5_64, 5, 8, false) || [cln]empty;
+    bad = bad + expect_true("bech32 convert_bits 64B high-bit roundtrip", libcode::bytes_eq([bor]raw64, [bor]rt_64));
+
     return bad;
 };

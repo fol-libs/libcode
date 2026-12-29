@@ -90,6 +90,21 @@ pro[] run_base32_tests(): int = {
     bad = bad + expect_true("crockford foobar roundtrip", .str_from_bytes(c_fb_dec) == "foobar");
     bad = bad + expect_true("crockford validate", libcode::base32::validate("16J-0", [bor]cfg_crock) and not libcode::base32::validate("16J-D", [bor]cfg_crock));
 
+    // Crockford case-sensitive mode accepts O/I/L but rejects o/i/l
+    var cfg_crock_cs: libcode::Base32Config = {
+        alphabet = libcode::Base32Alphabet::Crockford,
+        encode_pad = false,
+        pad_mode = libcode::PadMode::None,
+        canonical_bits = true,
+        case_insensitive = false,
+        ignore_hyphens = false,
+    };
+    var cs_ok: vec[u8] = libcode::base32::decode_with("0O1IL000", [bor]cfg_crock_cs) || [cln]empty;
+    bad = bad + expect_true("crockford CS accepts uppercase O/I/L", .len(cs_ok) == 5);
+    bad = bad + test_b32_err("crockford CS rejects lowercase o", "0o1IL000", [bor]cfg_crock_cs, libcode::CodeErrorKind::InvalidByte, 1);
+    bad = bad + test_b32_err("crockford CS rejects lowercase i", "0O1iL000", [bor]cfg_crock_cs, libcode::CodeErrorKind::InvalidByte, 3);
+    bad = bad + test_b32_err("crockford CS rejects lowercase l", "0O1Il000", [bor]cfg_crock_cs, libcode::CodeErrorKind::InvalidByte, 4);
+
     // Crockford u64 + mod-37 check symbol across boundary values including u64::MAX
     var u64_vals: arr[u64, 6] = { 0, 32, 36, 37, 1234567890, 18446744073709551615 };
     var[mut] chk_ok: bol = true;

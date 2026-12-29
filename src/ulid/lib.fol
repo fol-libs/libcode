@@ -5,42 +5,29 @@ use std: pkg = {"std"};
 con ULID_MAX_MS: u64 = 281474976710655;
 con ULID_ALPHA: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-fun ulid_enc_table(): arr[u8, 32] = {
-    var src: vec[u8] = .str_bytes(ULID_ALPHA);
-    var[mut] t: arr[u8, 32];
-    var[mut] i: int = 0;
-    loop (i < 32) {
-        t[i] = src[i];
-        i = i + 1;
-    };
-    return t;
+fun ulid_enc_char(idx: int): u8 = {
+    return to_u8(.str_byte(ULID_ALPHA, idx));
 };
 
 fun ulid_dec_table(): arr[u8, 256] = {
-    var[mut] t: arr[u8, 256];
-    var[mut] i: int = 0;
-    loop (i < 256) {
-        t[i] = 255;
-        i = i + 1;
+    return {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255, 255, 255, 255, 255, 255,
+        255, 10, 11, 12, 13, 14, 15, 16, 17, 1, 18, 19, 1, 20, 21, 0,
+        22, 23, 24, 25, 26, 255, 27, 28, 29, 30, 31, 255, 255, 255, 255, 255,
+        255, 10, 11, 12, 13, 14, 15, 16, 17, 1, 18, 19, 1, 20, 21, 0,
+        22, 23, 24, 25, 26, 255, 27, 28, 29, 30, 31, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
     };
-    var enc: arr[u8, 32] = ulid_enc_table();
-    i = 0;
-    loop (i < 32) {
-        var c: int = from_u8(enc[i]);
-        var val: u8 = .narrow(i) || 0;
-        t[c] = val;
-        if (c >= 65 and c <= 90) {
-            t[c + 32] = val;
-        };
-        i = i + 1;
-    };
-    t[79] = 0;
-    t[111] = 0;
-    t[73] = 1;
-    t[105] = 1;
-    t[76] = 1;
-    t[108] = 1;
-    return t;
 };
 
 fun u64_byte_be(v: u64, shift_bytes: int): u8 = {
@@ -203,7 +190,6 @@ fun[exp] cmp(a[bor]: Ulid, b[bor]: Ulid): int = {
 };
 
 fun encode_ulid_chars(u[bor]: Ulid): arr[u8, 26] = {
-    var enc: arr[u8, 32] = ulid_enc_table();
     var b0: int = from_u8(u.bytes[0]);
     var b1: int = from_u8(u.bytes[1]);
     var b2: int = from_u8(u.bytes[2]);
@@ -222,34 +208,34 @@ fun encode_ulid_chars(u[bor]: Ulid): arr[u8, 26] = {
     var b15: int = from_u8(u.bytes[15]);
 
     var[mut] out: arr[u8, 26];
-    out[0] = enc[.bit_and(.shr(b0, 5), 7)];
-    out[1] = enc[.bit_and(b0, 31)];
-    out[2] = enc[.bit_and(.shr(b1, 3), 31)];
-    out[3] = enc[.bit_or(.shl(.bit_and(b1, 7), 2), .shr(b2, 6))];
-    out[4] = enc[.bit_and(.shr(b2, 1), 31)];
-    out[5] = enc[.bit_or(.shl(.bit_and(b2, 1), 4), .shr(b3, 4))];
-    out[6] = enc[.bit_or(.shl(.bit_and(b3, 15), 1), .shr(b4, 7))];
-    out[7] = enc[.bit_and(.shr(b4, 2), 31)];
-    out[8] = enc[.bit_or(.shl(.bit_and(b4, 3), 3), .shr(b5, 5))];
-    out[9] = enc[.bit_and(b5, 31)];
+    out[0] = ulid_enc_char(.bit_and(.shr(b0, 5), 7));
+    out[1] = ulid_enc_char(.bit_and(b0, 31));
+    out[2] = ulid_enc_char(.bit_and(.shr(b1, 3), 31));
+    out[3] = ulid_enc_char(.bit_or(.shl(.bit_and(b1, 7), 2), .shr(b2, 6)));
+    out[4] = ulid_enc_char(.bit_and(.shr(b2, 1), 31));
+    out[5] = ulid_enc_char(.bit_or(.shl(.bit_and(b2, 1), 4), .shr(b3, 4)));
+    out[6] = ulid_enc_char(.bit_or(.shl(.bit_and(b3, 15), 1), .shr(b4, 7)));
+    out[7] = ulid_enc_char(.bit_and(.shr(b4, 2), 31));
+    out[8] = ulid_enc_char(.bit_or(.shl(.bit_and(b4, 3), 3), .shr(b5, 5)));
+    out[9] = ulid_enc_char(.bit_and(b5, 31));
 
-    out[10] = enc[.bit_and(.shr(b6, 3), 31)];
-    out[11] = enc[.bit_or(.shl(.bit_and(b6, 7), 2), .shr(b7, 6))];
-    out[12] = enc[.bit_and(.shr(b7, 1), 31)];
-    out[13] = enc[.bit_or(.shl(.bit_and(b7, 1), 4), .shr(b8, 4))];
-    out[14] = enc[.bit_or(.shl(.bit_and(b8, 15), 1), .shr(b9, 7))];
-    out[15] = enc[.bit_and(.shr(b9, 2), 31)];
-    out[16] = enc[.bit_or(.shl(.bit_and(b9, 3), 3), .shr(b10, 5))];
-    out[17] = enc[.bit_and(b10, 31)];
+    out[10] = ulid_enc_char(.bit_and(.shr(b6, 3), 31));
+    out[11] = ulid_enc_char(.bit_or(.shl(.bit_and(b6, 7), 2), .shr(b7, 6)));
+    out[12] = ulid_enc_char(.bit_and(.shr(b7, 1), 31));
+    out[13] = ulid_enc_char(.bit_or(.shl(.bit_and(b7, 1), 4), .shr(b8, 4)));
+    out[14] = ulid_enc_char(.bit_or(.shl(.bit_and(b8, 15), 1), .shr(b9, 7)));
+    out[15] = ulid_enc_char(.bit_and(.shr(b9, 2), 31));
+    out[16] = ulid_enc_char(.bit_or(.shl(.bit_and(b9, 3), 3), .shr(b10, 5)));
+    out[17] = ulid_enc_char(.bit_and(b10, 31));
 
-    out[18] = enc[.bit_and(.shr(b11, 3), 31)];
-    out[19] = enc[.bit_or(.shl(.bit_and(b11, 7), 2), .shr(b12, 6))];
-    out[20] = enc[.bit_and(.shr(b12, 1), 31)];
-    out[21] = enc[.bit_or(.shl(.bit_and(b12, 1), 4), .shr(b13, 4))];
-    out[22] = enc[.bit_or(.shl(.bit_and(b13, 15), 1), .shr(b14, 7))];
-    out[23] = enc[.bit_and(.shr(b14, 2), 31)];
-    out[24] = enc[.bit_or(.shl(.bit_and(b14, 3), 3), .shr(b15, 5))];
-    out[25] = enc[.bit_and(b15, 31)];
+    out[18] = ulid_enc_char(.bit_and(.shr(b11, 3), 31));
+    out[19] = ulid_enc_char(.bit_or(.shl(.bit_and(b11, 7), 2), .shr(b12, 6)));
+    out[20] = ulid_enc_char(.bit_and(.shr(b12, 1), 31));
+    out[21] = ulid_enc_char(.bit_or(.shl(.bit_and(b12, 1), 4), .shr(b13, 4)));
+    out[22] = ulid_enc_char(.bit_or(.shl(.bit_and(b13, 15), 1), .shr(b14, 7)));
+    out[23] = ulid_enc_char(.bit_and(.shr(b14, 2), 31));
+    out[24] = ulid_enc_char(.bit_or(.shl(.bit_and(b14, 3), 3), .shr(b15, 5)));
+    out[25] = ulid_enc_char(.bit_and(b15, 31));
     return out;
 };
 

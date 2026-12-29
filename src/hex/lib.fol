@@ -1,26 +1,29 @@
-// RFC 4648 Base16 (hex) encoder, 256-byte LUT decoder, and compile-time proofs.
+// RFC 4648 Base16 (hex) encoder, static 256-byte LUT decoder, and proofs.
 
 use std: pkg = {"std"};
 
-fun hex_lut(): arr[u8, 256] = {
-    var[mut] t: arr[u8, 256];
-    var[mut] i: int = 0;
-    loop (i < 256) {
-        t[i] = 255;
-        i = i + 1;
+con HEX_LOWER_STR: str = "0123456789abcdef";
+con HEX_UPPER_STR: str = "0123456789ABCDEF";
+
+fun hex_dec_lut(): arr[u8, 256] = {
+    return {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255, 255, 255, 255, 255, 255,
+        255, 10, 11, 12, 13, 14, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 10, 11, 12, 13, 14, 15, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
     };
-    i = 0;
-    loop (i < 10) {
-        t[48 + i] = .narrow(i) || 0;
-        i = i + 1;
-    };
-    i = 0;
-    loop (i < 6) {
-        t[65 + i] = .narrow(10 + i) || 0;
-        t[97 + i] = .narrow(10 + i) || 0;
-        i = i + 1;
-    };
-    return t;
 };
 
 fun encode_nibble_int(n: int, upper: bol): int = {
@@ -30,7 +33,8 @@ fun encode_nibble_int(n: int, upper: bol): int = {
 };
 
 fun encode_nibble(n: int, upper: bol): u8 = {
-    return .narrow(encode_nibble_int(n, upper)) || 48;
+    if (upper) { return to_u8(.str_byte(HEX_UPPER_STR, n)); };
+    return to_u8(.str_byte(HEX_LOWER_STR, n));
 };
 
 fun[exp] encoded_len(byte_len: int): int = {
@@ -67,7 +71,7 @@ pro[exp] decode_into(out[mut, bor]: vec[u8], src[bor]: vec[u8]): int / CodeError
     if (n % 2 != 0) {
         report err_new(CodeErrorKind::InvalidLength, n, 0);
     };
-    var lut: arr[u8, 256] = hex_lut();
+    var lut: arr[u8, 256] = hex_dec_lut();
     var written: int = n / 2;
     out.reserve(saved_len + written);
     var[mut] i: int = 0;
@@ -122,7 +126,7 @@ fun[exp] decode_bytes(src[bor]: vec[u8]): vec[u8] / CodeError = {
     if (n % 2 != 0) {
         report err_new(CodeErrorKind::InvalidLength, n, 0);
     };
-    var lut: arr[u8, 256] = hex_lut();
+    var lut: arr[u8, 256] = hex_dec_lut();
     var[mut] out: vec[u8] = {};
     out.reserve(n / 2);
     var[mut] i: int = 0;
@@ -152,7 +156,7 @@ fun[exp] validate(text: str): bol = {
     var raw: vec[u8] = .str_bytes(text);
     var n: int = .len(raw);
     if (n % 2 != 0) { return false; };
-    var lut: arr[u8, 256] = hex_lut();
+    var lut: arr[u8, 256] = hex_dec_lut();
     var[mut] i: int = 0;
     loop (i < n) {
         if (lut[.widen(raw[i])] == 255) { return false; };

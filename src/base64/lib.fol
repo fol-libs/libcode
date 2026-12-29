@@ -122,7 +122,7 @@ pro[exp] encode_slice_into(
     var n: int = e - s;
     var raw_len: int = encoded_len(n, cfg.encode_pad);
     out.reserve(.len(out) + encoded_len_with_wrap(raw_len, cfg.line_wrap));
-    var enc: arr[u8, 64] = b64_encode_table(cfg.url_safe);
+    var us: bol = cfg.url_safe;
     var wrap: int = cfg.line_wrap;
     var[mut] col: int = 0;
     var[mut] i: int = s;
@@ -131,17 +131,17 @@ pro[exp] encode_slice_into(
         var b1: int = .widen(data[i + 1]);
         var b2: int = .widen(data[i + 2]);
         var triple: int = .shl(b0, 16) + .shl(b1, 8) + b2;
-        push_wrapped(out, enc[.bit_and(.shr(triple, 18), 63)], wrap, [mut, bor]col);
-        push_wrapped(out, enc[.bit_and(.shr(triple, 12), 63)], wrap, [mut, bor]col);
-        push_wrapped(out, enc[.bit_and(.shr(triple, 6), 63)], wrap, [mut, bor]col);
-        push_wrapped(out, enc[.bit_and(triple, 63)], wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .bit_and(.shr(triple, 18), 63)), wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .bit_and(.shr(triple, 12), 63)), wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .bit_and(.shr(triple, 6), 63)), wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .bit_and(triple, 63)), wrap, [mut, bor]col);
         i = i + 3;
     };
     var rem: int = e - i;
     if (rem == 1) {
         var b0: int = .widen(data[i]);
-        push_wrapped(out, enc[.bit_and(.shr(b0, 2), 63)], wrap, [mut, bor]col);
-        push_wrapped(out, enc[.shl(.bit_and(b0, 3), 4)], wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .bit_and(.shr(b0, 2), 63)), wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .shl(.bit_and(b0, 3), 4)), wrap, [mut, bor]col);
         if (cfg.encode_pad) {
             push_wrapped(out, 61, wrap, [mut, bor]col);
             push_wrapped(out, 61, wrap, [mut, bor]col);
@@ -150,9 +150,9 @@ pro[exp] encode_slice_into(
         var b0: int = .widen(data[i]);
         var b1: int = .widen(data[i + 1]);
         var pair: int = .shl(b0, 8) + b1;
-        push_wrapped(out, enc[.bit_and(.shr(pair, 10), 63)], wrap, [mut, bor]col);
-        push_wrapped(out, enc[.bit_and(.shr(pair, 4), 63)], wrap, [mut, bor]col);
-        push_wrapped(out, enc[.shl(.bit_and(pair, 15), 2)], wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .bit_and(.shr(pair, 10), 63)), wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .bit_and(.shr(pair, 4), 63)), wrap, [mut, bor]col);
+        push_wrapped(out, b64_enc_char(us, .shl(.bit_and(pair, 15), 2)), wrap, [mut, bor]col);
         if (cfg.encode_pad) {
             push_wrapped(out, 61, wrap, [mut, bor]col);
         };
@@ -173,7 +173,7 @@ pro[exp] decode_into(
     var saved_len: int = .len(out);
     var n: int = .len(src);
     if (n == 0) { return 0; };
-    var lut: arr[u8, 256] = b64_decode_table(cfg.url_safe, cfg.ignore_whitespace);
+    var lut: arr[u8, 256] = b64_decode_table(cfg.url_safe);
     var pmode: int = pad_mode_tag([bor]cfg.pad_mode);
     out.reserve(saved_len + decoded_len_upper(n));
 
@@ -193,8 +193,8 @@ pro[exp] decode_into(
     loop (i < n) {
         var b: u8 = src[i];
         var v: int = .widen(lut[.widen(b)]);
-        if (v == 253) {
-        } else if (v == 255) {
+        if (v == 253 and cfg.ignore_whitespace) {
+        } else if (v == 255 or v == 253) {
             rollback_vec(out, saved_len);
             report err_new(CodeErrorKind::InvalidByte, i, b);
         } else if (v == 254) {
@@ -285,7 +285,7 @@ fun[exp] encode_with(data[bor]: vec[u8], cfg[bor]: Base64Config): str = {
     var raw_len: int = encoded_len(n, cfg.encode_pad);
     var[mut] out: vec[u8] = {};
     out.reserve(encoded_len_with_wrap(raw_len, cfg.line_wrap));
-    var enc: arr[u8, 64] = b64_encode_table(cfg.url_safe);
+    var us: bol = cfg.url_safe;
     var wrap: int = cfg.line_wrap;
     var[mut] col: int = 0;
     var[mut] i: int = 0;
@@ -294,10 +294,10 @@ fun[exp] encode_with(data[bor]: vec[u8], cfg[bor]: Base64Config): str = {
         var b1: int = .widen(data[i + 1]);
         var b2: int = .widen(data[i + 2]);
         var triple: int = .shl(b0, 16) + .shl(b1, 8) + b2;
-        var c0: u8 = enc[.bit_and(.shr(triple, 18), 63)];
-        var c1: u8 = enc[.bit_and(.shr(triple, 12), 63)];
-        var c2: u8 = enc[.bit_and(.shr(triple, 6), 63)];
-        var c3: u8 = enc[.bit_and(triple, 63)];
+        var c0: u8 = b64_enc_char(us, .bit_and(.shr(triple, 18), 63));
+        var c1: u8 = b64_enc_char(us, .bit_and(.shr(triple, 12), 63));
+        var c2: u8 = b64_enc_char(us, .bit_and(.shr(triple, 6), 63));
+        var c3: u8 = b64_enc_char(us, .bit_and(triple, 63));
         var quad: arr[u8, 4] = { c0, c1, c2, c3 };
         var[mut] k: int = 0;
         loop (k < 4) {
@@ -317,8 +317,8 @@ fun[exp] encode_with(data[bor]: vec[u8], cfg[bor]: Base64Config): str = {
         var[mut] tail: vec[u8] = {};
         if (rem == 1) {
             var b0: int = .widen(data[i]);
-            tail.push(enc[.bit_and(.shr(b0, 2), 63)]);
-            tail.push(enc[.shl(.bit_and(b0, 3), 4)]);
+            tail.push(b64_enc_char(us, .bit_and(.shr(b0, 2), 63)));
+            tail.push(b64_enc_char(us, .shl(.bit_and(b0, 3), 4)));
             if (cfg.encode_pad) {
                 tail.push(61);
                 tail.push(61);
@@ -327,9 +327,9 @@ fun[exp] encode_with(data[bor]: vec[u8], cfg[bor]: Base64Config): str = {
             var b0: int = .widen(data[i]);
             var b1: int = .widen(data[i + 1]);
             var pair: int = .shl(b0, 8) + b1;
-            tail.push(enc[.bit_and(.shr(pair, 10), 63)]);
-            tail.push(enc[.bit_and(.shr(pair, 4), 63)]);
-            tail.push(enc[.shl(.bit_and(pair, 15), 2)]);
+            tail.push(b64_enc_char(us, .bit_and(.shr(pair, 10), 63)));
+            tail.push(b64_enc_char(us, .bit_and(.shr(pair, 4), 63)));
+            tail.push(b64_enc_char(us, .shl(.bit_and(pair, 15), 2)));
             if (cfg.encode_pad) { tail.push(61); };
         };
         var[mut] k: int = 0;
@@ -371,7 +371,7 @@ fun[exp] decode_bytes_with(src[bor]: vec[u8], cfg[bor]: Base64Config): vec[u8] /
     var n: int = .len(src);
     var[mut] out: vec[u8] = {};
     if (n == 0) { return out; };
-    var lut: arr[u8, 256] = b64_decode_table(cfg.url_safe, cfg.ignore_whitespace);
+    var lut: arr[u8, 256] = b64_decode_table(cfg.url_safe);
     var pmode: int = pad_mode_tag([bor]cfg.pad_mode);
     out.reserve(decoded_len_upper(n));
 
@@ -390,8 +390,8 @@ fun[exp] decode_bytes_with(src[bor]: vec[u8], cfg[bor]: Base64Config): vec[u8] /
     loop (i < n) {
         var b: u8 = src[i];
         var v: int = .widen(lut[.widen(b)]);
-        if (v == 253) {
-        } else if (v == 255) {
+        if (v == 253 and cfg.ignore_whitespace) {
+        } else if (v == 255 or v == 253) {
             report err_new(CodeErrorKind::InvalidByte, i, b);
         } else if (v == 254) {
             if (pmode == 1) {

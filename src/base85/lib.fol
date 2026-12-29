@@ -1,4 +1,4 @@
-// Base85 (Adobe Ascii85, ZeroMQ Z85 RFC 32, RFC 1924) codecs with 32-bit overflow checks and proofs.
+// Base85 (Adobe Ascii85, ZeroMQ Z85 RFC 32, RFC 1924) with static LUTs, 32-bit overflow checks, and proofs.
 
 use std: pkg = {"std"};
 
@@ -18,42 +18,79 @@ fun variant_tag(v[bor]: Base85Variant): int = {
     };
 };
 
-fun b85_encode_table(v[bor]: Base85Variant): arr[u8, 85] = {
-    var tag: int = variant_tag(v);
-    var[mut] t: arr[u8, 85];
-    if (tag == 0) {
-        var[mut] i: int = 0;
-        loop (i < 85) {
-            t[i] = .narrow(33 + i) || 33;
-            i = i + 1;
-        };
-        return t;
-    };
-    var[mut] alpha_str: str = RFC1924_ALPHA;
-    if (tag == 1) { alpha_str = Z85_ALPHA; };
-    var src: vec[u8] = .str_bytes(alpha_str);
-    var[mut] i: int = 0;
-    loop (i < 85) {
-        t[i] = src[i];
-        i = i + 1;
-    };
-    return t;
+fun b85_enc_char(tag: int, idx: int): u8 = {
+    if (tag == 0) { return to_u8(33 + idx); };
+    if (tag == 1) { return to_u8(.str_byte(Z85_ALPHA, idx)); };
+    return to_u8(.str_byte(RFC1924_ALPHA, idx));
 };
 
-fun b85_decode_table(v[bor]: Base85Variant): arr[u8, 256] = {
-    var[mut] t: arr[u8, 256];
-    var[mut] i: int = 0;
-    loop (i < 256) {
-        t[i] = 255;
-        i = i + 1;
+fun b85_ascii85_dec_lut(): arr[u8, 256] = {
+    return {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+        15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+        31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+        47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+        63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78,
+        79, 80, 81, 82, 83, 84, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
     };
-    var enc: arr[u8, 85] = b85_encode_table(v);
-    i = 0;
-    loop (i < 85) {
-        t[.widen(enc[i])] = .narrow(i) || 0;
-        i = i + 1;
+};
+
+fun b85_z85_dec_lut(): arr[u8, 256] = {
+    return {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 68, 255, 84, 83, 82, 72, 255, 75, 76, 70, 65, 255, 63, 62, 69,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 64, 255, 73, 66, 74, 71,
+        81, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50,
+        51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 77, 255, 78, 67, 255,
+        255, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 79, 255, 80, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
     };
-    return t;
+};
+
+fun b85_rfc1924_dec_lut(): arr[u8, 256] = {
+    return {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 62, 255, 63, 64, 65, 66, 255, 67, 68, 69, 70, 255, 71, 255, 255,
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255, 72, 73, 74, 75, 76,
+        77, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 255, 255, 255, 78, 79,
+        80, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50,
+        51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 81, 82, 83, 84, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    };
+};
+
+fun b85_decode_table(tag: int): arr[u8, 256] = {
+    if (tag == 0) { return b85_ascii85_dec_lut(); };
+    if (tag == 1) { return b85_z85_dec_lut(); };
+    return b85_rfc1924_dec_lut();
 };
 
 fun is_ascii_ws(b: u8): bol = {
@@ -84,7 +121,6 @@ pro[exp] encode_into(
     if (tag == 1 and n % 4 != 0) {
         report err_new(CodeErrorKind::InvalidLength, n, 0);
     };
-    var enc: arr[u8, 85] = b85_encode_table([bor]variant);
     out.reserve(.len(out) + (((n + 3) / 4) * 5) + 4);
     if (tag == 0 and framed) {
         out.push(60);
@@ -108,11 +144,11 @@ pro[exp] encode_into(
             var r2: int = r1 % B85_POW2;
             var d3: int = r2 / 85;
             var d4: int = r2 % 85;
-            out.push(enc[d0]);
-            out.push(enc[d1]);
-            out.push(enc[d2]);
-            out.push(enc[d3]);
-            out.push(enc[d4]);
+            out.push(b85_enc_char(tag, d0));
+            out.push(b85_enc_char(tag, d1));
+            out.push(b85_enc_char(tag, d2));
+            out.push(b85_enc_char(tag, d3));
+            out.push(b85_enc_char(tag, d4));
         };
         i = i + 4;
     };
@@ -131,10 +167,10 @@ pro[exp] encode_into(
         var d2: int = r1 / B85_POW2;
         var r2: int = r1 % B85_POW2;
         var d3: int = r2 / 85;
-        out.push(enc[d0]);
-        out.push(enc[d1]);
-        if (rem >= 2) { out.push(enc[d2]); };
-        if (rem >= 3) { out.push(enc[d3]); };
+        out.push(b85_enc_char(tag, d0));
+        out.push(b85_enc_char(tag, d1));
+        if (rem >= 2) { out.push(b85_enc_char(tag, d2)); };
+        if (rem >= 3) { out.push(b85_enc_char(tag, d3)); };
     };
     if (tag == 0 and framed) {
         out.push(126);
@@ -174,7 +210,7 @@ pro[exp] decode_into(
         report err_new(CodeErrorKind::InvalidLength, end_ex - start, 0);
     };
 
-    var lut: arr[u8, 256] = b85_decode_table([bor]variant);
+    var lut: arr[u8, 256] = b85_decode_table(tag);
     out.reserve(saved_len + ((((end_ex - start) + 4) / 5) * 4));
 
     var[mut] grp: arr[int, 5] = { 0, 0, 0, 0, 0 };
@@ -252,7 +288,6 @@ fun encode_pure(data[bor]: vec[u8], variant: Base85Variant, framed: bol): str / 
     if (tag == 1 and n % 4 != 0) {
         report err_new(CodeErrorKind::InvalidLength, n, 0);
     };
-    var enc: arr[u8, 85] = b85_encode_table([bor]variant);
     var[mut] out: vec[u8] = {};
     out.reserve((((n + 3) / 4) * 5) + 4);
     if (tag == 0 and framed) {
@@ -277,11 +312,11 @@ fun encode_pure(data[bor]: vec[u8], variant: Base85Variant, framed: bol): str / 
             var r2: int = r1 % B85_POW2;
             var d3: int = r2 / 85;
             var d4: int = r2 % 85;
-            out.push(enc[d0]);
-            out.push(enc[d1]);
-            out.push(enc[d2]);
-            out.push(enc[d3]);
-            out.push(enc[d4]);
+            out.push(b85_enc_char(tag, d0));
+            out.push(b85_enc_char(tag, d1));
+            out.push(b85_enc_char(tag, d2));
+            out.push(b85_enc_char(tag, d3));
+            out.push(b85_enc_char(tag, d4));
         };
         i = i + 4;
     };
@@ -300,10 +335,10 @@ fun encode_pure(data[bor]: vec[u8], variant: Base85Variant, framed: bol): str / 
         var d2: int = r1 / B85_POW2;
         var r2: int = r1 % B85_POW2;
         var d3: int = r2 / 85;
-        out.push(enc[d0]);
-        out.push(enc[d1]);
-        if (rem >= 2) { out.push(enc[d2]); };
-        if (rem >= 3) { out.push(enc[d3]); };
+        out.push(b85_enc_char(tag, d0));
+        out.push(b85_enc_char(tag, d1));
+        if (rem >= 2) { out.push(b85_enc_char(tag, d2)); };
+        if (rem >= 3) { out.push(b85_enc_char(tag, d3)); };
     };
     if (tag == 0 and framed) {
         out.push(126);
@@ -338,7 +373,7 @@ fun decode_pure(src[bor]: vec[u8], variant: Base85Variant): vec[u8] / CodeError 
         report err_new(CodeErrorKind::InvalidLength, end_ex - start, 0);
     };
 
-    var lut: arr[u8, 256] = b85_decode_table([bor]variant);
+    var lut: arr[u8, 256] = b85_decode_table(tag);
     var[mut] out: vec[u8] = {};
     out.reserve((((end_ex - start) + 4) / 5) * 4);
 

@@ -58,6 +58,22 @@ pro[] run_nanoid_tests(): int = {
     };
     bad = bad + expect_true("nanoid rejects len<=0, dup alpha, 1-char alpha", e_len_ok and e_dup_ok and e_one_ok);
 
+    var[mut] e_utf8_1: bol = false;
+    var _e4: str = libcode::nanoid::generate_custom(5, "aébc") || on(e) {
+        e_utf8_1 = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidAlphabet)
+        and e.offset == 1
+        and e.byte_val == 195;
+        ""
+    };
+    var[mut] e_utf8_2: bol = false;
+    var _e5: str = libcode::nanoid::generate_custom(5, "🚀ab") || on(e) {
+        e_utf8_2 = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidAlphabet)
+        and e.offset == 0
+        and e.byte_val == 240;
+        ""
+    };
+    bad = bad + expect_true("nanoid rejects non-ASCII UTF-8 alphabets with exact offset", e_utf8_1 and e_utf8_2);
+
     // Deterministic seeded and explicit entropy bytes
     var s_a: str = libcode::nanoid::generate_seeded(std::rand::seeded(777), 16, libcode::nanoid::ALPHANUMERIC) || "";
     var s_b: str = libcode::nanoid::generate_seeded(std::rand::seeded(777), 16, libcode::nanoid::ALPHANUMERIC) || "";

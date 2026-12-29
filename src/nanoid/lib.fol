@@ -25,6 +25,9 @@ fun validate_nanoid_params(len: int, alpha_bytes[bor]: vec[u8]): non / CodeError
     i = 0;
     loop (i < alen) {
         var idx: int = from_u8(alpha_bytes[i]);
+        if (idx >= 128) {
+            report err_new(CodeErrorKind::InvalidAlphabet, i, alpha_bytes[i]);
+        };
         if (seen[idx]) {
             report err_new(CodeErrorKind::InvalidAlphabet, i, alpha_bytes[i]);
         };

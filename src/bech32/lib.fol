@@ -8,36 +8,29 @@ con BECH32_ALPHA: str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 con BECH32_CONST: int = 1;
 con BECH32M_CONST: int = 0x2bc830a3;
 
-fun bech32_enc_table(): arr[u8, 32] = {
-    var src: vec[u8] = .str_bytes(BECH32_ALPHA);
-    var[mut] t: arr[u8, 32];
-    var[mut] i: int = 0;
-    loop (i < 32) {
-        t[i] = src[i];
-        i = i + 1;
-    };
-    return t;
+fun bech32_enc_char(idx: int): u8 = {
+    return to_u8(.str_byte(BECH32_ALPHA, idx));
 };
 
 fun bech32_dec_table(): arr[u8, 256] = {
-    var[mut] t: arr[u8, 256];
-    var[mut] i: int = 0;
-    loop (i < 256) {
-        t[i] = 255;
-        i = i + 1;
+    return {
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        15, 255, 10, 17, 21, 20, 26, 30, 7, 5, 255, 255, 255, 255, 255, 255,
+        255, 29, 255, 24, 13, 25, 9, 8, 23, 255, 18, 22, 31, 27, 19, 255,
+        1, 0, 3, 16, 11, 28, 12, 14, 6, 4, 2, 255, 255, 255, 255, 255,
+        255, 29, 255, 24, 13, 25, 9, 8, 23, 255, 18, 22, 31, 27, 19, 255,
+        1, 0, 3, 16, 11, 28, 12, 14, 6, 4, 2, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
     };
-    var enc: arr[u8, 32] = bech32_enc_table();
-    i = 0;
-    loop (i < 32) {
-        var c: int = .widen(enc[i]);
-        var val: u8 = .narrow(i) || 0;
-        t[c] = val;
-        if (c >= 97 and c <= 122) {
-            t[c - 32] = val;
-        };
-        i = i + 1;
-    };
-    return t;
 };
 
 fun variant_const(v[bor]: Bech32Variant): int = {
@@ -134,7 +127,6 @@ fun[exp] encode_limit(
         i = i + 1;
     };
     var pm: int = .bit_xor(chk, variant_const([bor]variant));
-    var enc: arr[u8, 32] = bech32_enc_table();
 
     var[mut] out: vec[u8] = {};
     out.reserve(total_len);
@@ -146,13 +138,13 @@ fun[exp] encode_limit(
     out.push(49);
     i = 0;
     loop (i < dn) {
-        out.push(enc[from_u8(data5[i])]);
+        out.push(bech32_enc_char(from_u8(data5[i])));
         i = i + 1;
     };
     i = 0;
     loop (i < 6) {
         var idx: int = .bit_and(.shr(pm, 5 * (5 - i)), 31);
-        out.push(enc[idx]);
+        out.push(bech32_enc_char(idx));
         i = i + 1;
     };
     return .str_from_bytes(out);
@@ -262,6 +254,7 @@ fun[exp] convert_bits(
     };
     var max_in: int = .shl(1, from_bits) - 1;
     var maxv: int = .shl(1, to_bits) - 1;
+    var max_acc: int = .shl(1, (from_bits + to_bits) - 1) - 1;
     var n: int = .len(src);
     var[mut] out: vec[u8] = {};
     out.reserve(((n * from_bits) + to_bits - 1) / to_bits);
@@ -273,7 +266,7 @@ fun[exp] convert_bits(
         if (v > max_in) {
             report err_new(CodeErrorKind::InvalidByte, i, src[i]);
         };
-        acc = .bit_or(.shl(acc, from_bits), v);
+        acc = .bit_and(.bit_or(.shl(acc, from_bits), v), max_acc);
         bits = bits + from_bits;
         loop (bits >= to_bits) {
             bits = bits - to_bits;
