@@ -1,0 +1,56 @@
+// RFC 4648 Base64 and Base64URL encode tables and 256-byte reverse lookup tables.
+
+con B64_STD_STR: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+con B64_URL_STR: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+con B64_INVALID: u8 = 255;
+con B64_PAD: u8 = 254;
+con B64_WS: u8 = 253;
+
+fun b64_encode_table(url_safe: bol): arr[u8, 64] = {
+    var[mut] alpha: str = B64_STD_STR;
+    if (url_safe) { alpha = B64_URL_STR; };
+    var src: vec[u8] = .str_bytes(alpha);
+    var[mut] t: arr[u8, 64];
+    var[mut] i: int = 0;
+    loop (i < 64) {
+        t[i] = src[i];
+        i = i + 1;
+    };
+    return t;
+};
+
+fun b64_decode_table(url_safe: bol, ignore_whitespace: bol): arr[u8, 256] = {
+    var[mut] t: arr[u8, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        t[i] = B64_INVALID;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < 26) {
+        t[65 + i] = .narrow(i) || 0;
+        t[97 + i] = .narrow(26 + i) || 0;
+        i = i + 1;
+    };
+    i = 0;
+    loop (i < 10) {
+        t[48 + i] = .narrow(52 + i) || 0;
+        i = i + 1;
+    };
+    if (url_safe) {
+        t[45] = 62;
+        t[95] = 63;
+    } else {
+        t[43] = 62;
+        t[47] = 63;
+    };
+    t[61] = B64_PAD;
+    if (ignore_whitespace) {
+        t[9] = B64_WS;
+        t[10] = B64_WS;
+        t[13] = B64_WS;
+        t[32] = B64_WS;
+    };
+    return t;
+};

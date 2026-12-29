@@ -1,0 +1,148 @@
+// Phase 2 tests: RFC 4648 Base32, Base32Hex, Crockford (+ aliases, hyphens, mod-37 check), and rollback.
+
+pro[] test_b32_err(
+    label: str,
+    input: str,
+    cfg[bor]: libcode::Base32Config,
+    want_kind: libcode::CodeErrorKind,
+    want_off: int,
+): int = {
+    var _dec: vec[u8] = libcode::base32::decode_with(input, cfg) || on(e) {
+        var ok: bol = libcode::err_kind_eq([bor]e.kind, [bor]want_kind) and e.offset == want_off;
+        return expect_true(label, ok);
+    };
+    return expect_true(label, false);
+};
+
+pro[] run_base32_tests(): int = {
+    var[mut] bad: int = 0;
+    var empty: vec[u8] = {};
+    var cfg_std: libcode::Base32Config = libcode::base32::cfg_standard();
+    var cfg_np: libcode::Base32Config = libcode::base32::cfg_standard_no_pad();
+    var cfg_crock: libcode::Base32Config = libcode::base32::cfg_crockford();
+    var cfg_noncanon: libcode::Base32Config = {
+        alphabet = libcode::Base32Alphabet::Standard,
+        encode_pad = true,
+        pad_mode = libcode::PadMode::Canonical,
+        canonical_bits = false,
+        case_insensitive = false,
+        ignore_hyphens = false,
+    };
+
+    // RFC 4648 Section 10 Base32 vectors
+    var v0: vec[u8] = .str_bytes("");
+    var v1: vec[u8] = .str_bytes("f");
+    var v2: vec[u8] = .str_bytes("fo");
+    var v3: vec[u8] = .str_bytes("foo");
+    var v4: vec[u8] = .str_bytes("foob");
+    var v5: vec[u8] = .str_bytes("fooba");
+    var v6: vec[u8] = .str_bytes("foobar");
+
+    bad = bad + expect_true("b32 enc empty", libcode::base32::encode([bor]v0) == "");
+    bad = bad + expect_true("b32 enc f", libcode::base32::encode([bor]v1) == "MY======");
+    bad = bad + expect_true("b32 enc fo", libcode::base32::encode([bor]v2) == "MZXQ====");
+    bad = bad + expect_true("b32 enc foo", libcode::base32::encode([bor]v3) == "MZXW6===");
+    bad = bad + expect_true("b32 enc foob", libcode::base32::encode([bor]v4) == "MZXW6YQ=");
+    bad = bad + expect_true("b32 enc fooba", libcode::base32::encode([bor]v5) == "MZXW6YTB");
+    bad = bad + expect_true("b32 enc foobar", libcode::base32::encode([bor]v6) == "MZXW6YTBOI======");
+
+    bad = bad + expect_true("b32 dec empty", .str_from_bytes(libcode::base32::decode("") || [cln]empty) == "");
+    bad = bad + expect_true("b32 dec f", .str_from_bytes(libcode::base32::decode("MY======") || [cln]empty) == "f");
+    bad = bad + expect_true("b32 dec fo", .str_from_bytes(libcode::base32::decode("MZXQ====") || [cln]empty) == "fo");
+    bad = bad + expect_true("b32 dec foo", .str_from_bytes(libcode::base32::decode("MZXW6===") || [cln]empty) == "foo");
+    bad = bad + expect_true("b32 dec foob", .str_from_bytes(libcode::base32::decode("MZXW6YQ=") || [cln]empty) == "foob");
+    bad = bad + expect_true("b32 dec fooba", .str_from_bytes(libcode::base32::decode("MZXW6YTB") || [cln]empty) == "fooba");
+    bad = bad + expect_true("b32 dec foobar", .str_from_bytes(libcode::base32::decode("MZXW6YTBOI======") || [cln]empty) == "foobar");
+
+    // RFC 4648 Section 10 Base32Hex vectors
+    bad = bad + expect_true("b32hex enc empty", libcode::base32::encode_hex([bor]v0) == "");
+    bad = bad + expect_true("b32hex enc f", libcode::base32::encode_hex([bor]v1) == "CO======");
+    bad = bad + expect_true("b32hex enc fo", libcode::base32::encode_hex([bor]v2) == "CPNG====");
+    bad = bad + expect_true("b32hex enc foo", libcode::base32::encode_hex([bor]v3) == "CPNMU===");
+    bad = bad + expect_true("b32hex enc foob", libcode::base32::encode_hex([bor]v4) == "CPNMUOG=");
+    bad = bad + expect_true("b32hex enc fooba", libcode::base32::encode_hex([bor]v5) == "CPNMUOJ1");
+    bad = bad + expect_true("b32hex enc foobar", libcode::base32::encode_hex([bor]v6) == "CPNMUOJ1E8======");
+    bad = bad + expect_true("b32hex dec foobar", .str_from_bytes(libcode::base32::decode_hex("CPNMUOJ1E8======") || [cln]empty) == "foobar");
+
+    // Non-canonical trailing bit rejection (strict vs non-canonical config)
+    bad = bad + test_b32_err("b32 non-canonical MZ======", "MZ======", [bor]cfg_std, libcode::CodeErrorKind::NonCanonical, 1);
+    bad = bad + expect_true("b32 non-canonical allowed when disabled",
+        .str_from_bytes(libcode::base32::decode_with("MZ======", [bor]cfg_noncanon) || [cln]empty) == "f");
+
+    // Invalid remainder lengths (1, 3, 6)
+    bad = bad + test_b32_err("b32 rem==1 invalid length", "M", [bor]cfg_np, libcode::CodeErrorKind::InvalidLength, 1);
+    bad = bad + test_b32_err("b32 rem==3 invalid length", "MZX", [bor]cfg_np, libcode::CodeErrorKind::InvalidLength, 3);
+    bad = bad + test_b32_err("b32 rem==6 invalid length", "MZXW6Y", [bor]cfg_np, libcode::CodeErrorKind::InvalidLength, 6);
+    bad = bad + test_b32_err("b32 invalid byte", "MZXW8===", [bor]cfg_std, libcode::CodeErrorKind::InvalidByte, 4);
+
+    // Crockford aliases (O/o->0, I/i/L/l->1) and hyphen skipping
+    var c_alias: vec[u8] = libcode::base32::decode_crockford("0oO1iIlL") || [cln]empty;
+    var c_canon: vec[u8] = libcode::base32::decode_crockford("00011111") || [cln]empty;
+    bad = bad + expect_true("crockford 0oO1iIlL == 00011111", .len(c_alias) == 5 and libcode::bytes_eq([bor]c_alias, [bor]c_canon));
+    var c_hyph: vec[u8] = libcode::base32::decode_crockford("16J-0") || [cln]empty;
+    var c_plain: vec[u8] = libcode::base32::decode_crockford("16J0") || [cln]empty;
+    bad = bad + expect_true("crockford 16J-0 == 16J0", .len(c_hyph) == 2 and libcode::bytes_eq([bor]c_hyph, [bor]c_plain));
+    var c_u64_hyph: u64 = libcode::base32::decode_crockford_u64("16J-D", false) || 0;
+    var c_u64_plain: u64 = libcode::base32::decode_crockford_u64("16JD", false) || 0;
+    bad = bad + expect_true("crockford u64 16J-D == 16JD", c_u64_hyph == 39501 and c_u64_hyph == c_u64_plain);
+    var c_fb_enc: str = libcode::base32::encode_crockford([bor]v6);
+    var c_fb_dec: vec[u8] = libcode::base32::decode_crockford(c_fb_enc) || [cln]empty;
+    bad = bad + expect_true("crockford foobar roundtrip", .str_from_bytes(c_fb_dec) == "foobar");
+    bad = bad + expect_true("crockford validate", libcode::base32::validate("16J-0", [bor]cfg_crock) and not libcode::base32::validate("16J-D", [bor]cfg_crock));
+
+    // Crockford u64 + mod-37 check symbol across boundary values including u64::MAX
+    var u64_vals: arr[u64, 6] = { 0, 32, 36, 37, 1234567890, 18446744073709551615 };
+    var[mut] chk_ok: bol = true;
+    var[mut] ui: int = 0;
+    loop (ui < 6) {
+        var val: u64 = u64_vals[ui];
+        var enc_plain: str = libcode::base32::encode_crockford_u64(val, false);
+        var dec_plain: u64 = libcode::base32::decode_crockford_u64(enc_plain, false) || 999;
+        var enc_chk: str = libcode::base32::encode_crockford_u64(val, true);
+        var dec_chk: u64 = libcode::base32::decode_crockford_u64(enc_chk, true) || 999;
+        if (dec_plain != val or dec_chk != val) { chk_ok = false; };
+        ui = ui + 1;
+    };
+    bad = bad + expect_true("crockford u64 + mod-37 roundtrip (0..u64::MAX)", chk_ok);
+    bad = bad + expect_true("crockford u64 check symbol 36 == 14U", libcode::base32::encode_crockford_u64(36, true) == "14U");
+
+    var[mut] chk_err_ok: bol = false;
+    var _bad_chk: u64 = libcode::base32::decode_crockford_u64("14*", true) || on(e) {
+        chk_err_ok = libcode::err_kind_eq([bor]e.kind, [bor]libcode::CodeErrorKind::InvalidChecksum) and e.offset == 2;
+        0
+    };
+    bad = bad + expect_true("crockford corrupted check symbol -> InvalidChecksum", chk_err_ok);
+
+    // Transactional rollback on decode_into error
+    var[mut] rb_out: vec[u8] = { 222, 173 };
+    var bad_in: vec[u8] = .str_bytes("MZXW6YTBMZ======");
+    var rb_fail: bol = check(libcode::base32::decode_into([mut, bor]rb_out, [bor]bad_in, [bor]cfg_std));
+    var sentinel: vec[u8] = { 222, 173 };
+    bad = bad + expect_true("b32 decode_into rollback", rb_fail and libcode::bytes_eq([bor]rb_out, [bor]sentinel));
+
+    // Seeded roundtrip across 0..64 bytes
+    var[mut] rng: std::rand::Rng = std::rand::seeded(323232);
+    var[mut] fuzz_ok: bol = true;
+    var[mut] sz: int = 0;
+    loop (sz <= 64) {
+        var[mut] payload: vec[u8] = {};
+        var[mut] j: int = 0;
+        loop (j < sz) {
+            var d: std::rand::Draw = std::rand::next_range(rng, 0, 256);
+            rng = d.rng;
+            payload.push(libcode::to_u8(d.value));
+            j = j + 1;
+        };
+        var e1: str = libcode::base32::encode([bor]payload);
+        var d1: vec[u8] = libcode::base32::decode(e1) || [cln]empty;
+        var e2: str = libcode::base32::encode_crockford([bor]payload);
+        var d2: vec[u8] = libcode::base32::decode_crockford(e2) || [cln]empty;
+        if (not libcode::bytes_eq([bor]payload, [bor]d1) or not libcode::bytes_eq([bor]payload, [bor]d2)) {
+            fuzz_ok = false;
+        };
+        sz = sz + 1;
+    };
+    bad = bad + expect_true("b32 seeded roundtrip 0..64 bytes", fuzz_ok);
+
+    return bad;
+};

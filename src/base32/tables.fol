@@ -1,0 +1,91 @@
+// RFC 4648 Base32, Base32Hex, and Crockford Base32 encode/decode tables.
+
+con B32_STD_STR: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+con B32_HEX_STR: str = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
+con B32_CROCKFORD_STR: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+con B32_CHECK_STR: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U";
+
+con B32_INVALID: u8 = 255;
+con B32_PAD: u8 = 254;
+con B32_HYPHEN: u8 = 253;
+
+fun b32_alpha_tag(a[bor]: Base32Alphabet): int = {
+    when(a) {
+        is(Base32Alphabet::Standard) { return 0; }
+        is(Base32Alphabet::Hex) { return 1; }
+        is(Base32Alphabet::Crockford) { return 2; }
+    };
+};
+
+fun b32_encode_table(alpha[bor]: Base32Alphabet): arr[u8, 32] = {
+    var tag: int = b32_alpha_tag(alpha);
+    var[mut] alpha_str: str = B32_CROCKFORD_STR;
+    if (tag == 0) {
+        alpha_str = B32_STD_STR;
+    } else if (tag == 1) {
+        alpha_str = B32_HEX_STR;
+    };
+    var src: vec[u8] = .str_bytes(alpha_str);
+    var[mut] t: arr[u8, 32];
+    var[mut] i: int = 0;
+    loop (i < 32) {
+        t[i] = src[i];
+        i = i + 1;
+    };
+    return t;
+};
+
+fun b32_decode_table(
+    alpha[bor]: Base32Alphabet,
+    case_insensitive: bol,
+    ignore_hyphens: bol,
+): arr[u8, 256] = {
+    var[mut] t: arr[u8, 256];
+    var[mut] i: int = 0;
+    loop (i < 256) {
+        t[i] = B32_INVALID;
+        i = i + 1;
+    };
+    var enc: arr[u8, 32] = b32_encode_table(alpha);
+    i = 0;
+    loop (i < 32) {
+        var ch: int = .widen(enc[i]);
+        var val: u8 = .narrow(i) || 0;
+        t[ch] = val;
+        if (case_insensitive and ch >= 65 and ch <= 90) {
+            t[ch + 32] = val;
+        };
+        i = i + 1;
+    };
+    if (b32_alpha_tag(alpha) == 2) {
+        t[79] = 0;
+        t[111] = 0;
+        t[73] = 1;
+        t[105] = 1;
+        t[76] = 1;
+        t[108] = 1;
+    };
+    t[61] = B32_PAD;
+    if (ignore_hyphens) {
+        t[45] = B32_HYPHEN;
+    };
+    return t;
+};
+
+fun crockford_check_char(rem: int): u8 = {
+    var src: vec[u8] = .str_bytes(B32_CHECK_STR);
+    return src[rem];
+};
+
+fun crockford_check_val(b: u8): int = {
+    var lut: arr[u8, 256] = b32_decode_table([bor]Base32Alphabet::Crockford, true, false);
+    var v: int = .widen(lut[.widen(b)]);
+    if (v < 32) { return v; };
+    var ch: int = .widen(b);
+    if (ch == 42) { return 32; };
+    if (ch == 126) { return 33; };
+    if (ch == 36) { return 34; };
+    if (ch == 61) { return 35; };
+    if (ch == 85 or ch == 117) { return 36; };
+    return 0 - 1;
+};

@@ -1,0 +1,549 @@
+// RFC 4648 Base32, Base32Hex, and Crockford Base32 codecs with canonical bit checks and proofs.
+
+use std: pkg = {"std"};
+
+fun[exp] cfg_standard(): Base32Config = {
+    return {
+        alphabet = Base32Alphabet::Standard,
+        encode_pad = true,
+        pad_mode = PadMode::Canonical,
+        canonical_bits = true,
+        case_insensitive = false,
+        ignore_hyphens = false,
+    };
+};
+
+fun[exp] cfg_standard_no_pad(): Base32Config = {
+    return {
+        alphabet = Base32Alphabet::Standard,
+        encode_pad = false,
+        pad_mode = PadMode::None,
+        canonical_bits = true,
+        case_insensitive = false,
+        ignore_hyphens = false,
+    };
+};
+
+fun[exp] cfg_hex(): Base32Config = {
+    return {
+        alphabet = Base32Alphabet::Hex,
+        encode_pad = true,
+        pad_mode = PadMode::Canonical,
+        canonical_bits = true,
+        case_insensitive = false,
+        ignore_hyphens = false,
+    };
+};
+
+fun[exp] cfg_crockford(): Base32Config = {
+    return {
+        alphabet = Base32Alphabet::Crockford,
+        encode_pad = false,
+        pad_mode = PadMode::None,
+        canonical_bits = true,
+        case_insensitive = true,
+        ignore_hyphens = true,
+    };
+};
+
+fun[exp] encoded_len(byte_len: int, padded: bol): int = {
+    if (byte_len <= 0) { return 0; };
+    var full: int = byte_len / 5;
+    var rem: int = byte_len % 5;
+    if (rem == 0) { return full * 8; };
+    if (padded) { return (full + 1) * 8; };
+    if (rem == 1) { return (full * 8) + 2; };
+    if (rem == 2) { return (full * 8) + 4; };
+    if (rem == 3) { return (full * 8) + 5; };
+    return (full * 8) + 7;
+};
+
+fun pad_mode_tag(m[bor]: PadMode): int = {
+    when(m) {
+        is(PadMode::Canonical) { return 0; }
+        is(PadMode::None) { return 1; }
+        is(PadMode::Indifferent) { return 2; }
+    };
+};
+
+pro[exp] encode_into(out[mut, bor]: vec[u8], data[bor]: vec[u8], cfg[bor]: Base32Config): non = {
+    var n: int = .len(data);
+    if (n == 0) { return; };
+    out.reserve(.len(out) + encoded_len(n, cfg.encode_pad));
+    var enc: arr[u8, 32] = b32_encode_table([bor]cfg.alphabet);
+    var[mut] i: int = 0;
+    loop (i + 5 <= n) {
+        var b0: int = .widen(data[i]);
+        var b1: int = .widen(data[i + 1]);
+        var b2: int = .widen(data[i + 2]);
+        var b3: int = .widen(data[i + 3]);
+        var b4: int = .widen(data[i + 4]);
+        out.push(enc[.bit_and(.shr(b0, 3), 31)]);
+        out.push(enc[.bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))]);
+        out.push(enc[.bit_and(.shr(b1, 1), 31)]);
+        out.push(enc[.bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))]);
+        out.push(enc[.bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))]);
+        out.push(enc[.bit_and(.shr(b3, 2), 31)]);
+        out.push(enc[.bit_or(.shl(.bit_and(b3, 3), 3), .shr(b4, 5))]);
+        out.push(enc[.bit_and(b4, 31)]);
+        i = i + 5;
+    };
+    var rem: int = n - i;
+    if (rem > 0) {
+        var b0: int = .widen(data[i]);
+        var[mut] b1: int = 0;
+        var[mut] b2: int = 0;
+        var[mut] b3: int = 0;
+        if (rem >= 2) { b1 = .widen(data[i + 1]); };
+        if (rem >= 3) { b2 = .widen(data[i + 2]); };
+        if (rem >= 4) { b3 = .widen(data[i + 3]); };
+        out.push(enc[.bit_and(.shr(b0, 3), 31)]);
+        out.push(enc[.bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))]);
+        var[mut] emit: int = 2;
+        if (rem >= 2) {
+            out.push(enc[.bit_and(.shr(b1, 1), 31)]);
+            out.push(enc[.bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))]);
+            emit = 4;
+        };
+        if (rem >= 3) {
+            out.push(enc[.bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))]);
+            emit = 5;
+        };
+        if (rem >= 4) {
+            out.push(enc[.bit_and(.shr(b3, 2), 31)]);
+            out.push(enc[.shl(.bit_and(b3, 3), 3)]);
+            emit = 7;
+        };
+        if (cfg.encode_pad) {
+            loop (emit < 8) {
+                out.push(61);
+                emit = emit + 1;
+            };
+        };
+    };
+    return;
+};
+
+pro[exp] decode_into(
+    out[mut, bor]: vec[u8],
+    src[bor]: vec[u8],
+    cfg[bor]: Base32Config,
+): int / CodeError = {
+    var saved_len: int = .len(out);
+    var n: int = .len(src);
+    if (n == 0) { return 0; };
+    var lut: arr[u8, 256] = b32_decode_table([bor]cfg.alphabet, cfg.case_insensitive, cfg.ignore_hyphens);
+    var pmode: int = pad_mode_tag([bor]cfg.pad_mode);
+    out.reserve(saved_len + (((n + 7) / 8) * 5));
+
+    var[mut] q: arr[int, 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] q_off: arr[int, 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] q_len: int = 0;
+    var[mut] seen_pad: bol = false;
+    var[mut] pad_count: int = 0;
+    var[mut] first_pad_off: int = 0;
+    var[mut] written: int = 0;
+
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: u8 = src[i];
+        var v: int = .widen(lut[.widen(b)]);
+        if (v == 253) {
+        } else if (v == 255) {
+            rollback_vec(out, saved_len);
+            report err_new(CodeErrorKind::InvalidByte, i, b);
+        } else if (v == 254) {
+            if (pmode == 1) {
+                rollback_vec(out, saved_len);
+                report err_new(CodeErrorKind::InvalidPadding, i, b);
+            };
+            if (not seen_pad) {
+                if (q_len != 2 and q_len != 4 and q_len != 5 and q_len != 7) {
+                    rollback_vec(out, saved_len);
+                    report err_new(CodeErrorKind::InvalidPadding, i, b);
+                };
+                seen_pad = true;
+                pad_count = 1;
+                first_pad_off = i;
+            } else {
+                pad_count = pad_count + 1;
+                if (q_len + pad_count > 8) {
+                    rollback_vec(out, saved_len);
+                    report err_new(CodeErrorKind::InvalidPadding, i, b);
+                };
+            };
+        } else {
+            if (seen_pad) {
+                rollback_vec(out, saved_len);
+                report err_new(CodeErrorKind::InvalidPadding, first_pad_off, 61);
+            };
+            q[q_len] = v;
+            q_off[q_len] = i;
+            q_len = q_len + 1;
+            if (q_len == 8) {
+                out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+                out.push(to_u8(.shl(.bit_and(q[1], 3), 6) + .shl(q[2], 1) + .shr(q[3], 4)));
+                out.push(to_u8(.shl(.bit_and(q[3], 15), 4) + .shr(q[4], 1)));
+                out.push(to_u8(.shl(.bit_and(q[4], 1), 7) + .shl(q[5], 2) + .shr(q[6], 3)));
+                out.push(to_u8(.shl(.bit_and(q[6], 7), 5) + q[7]));
+                written = written + 5;
+                q_len = 0;
+            };
+        };
+        i = i + 1;
+    };
+
+    if (q_len == 0) { return written; };
+    if (q_len == 1 or q_len == 3 or q_len == 6) {
+        rollback_vec(out, saved_len);
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var need_pad: int = 8 - q_len;
+    if (pmode == 0 and pad_count != need_pad) {
+        rollback_vec(out, saved_len);
+        report err_new(CodeErrorKind::InvalidPadding, n, 61);
+    };
+    if (pmode == 2 and pad_count != 0 and pad_count != need_pad) {
+        rollback_vec(out, saved_len);
+        report err_new(CodeErrorKind::InvalidPadding, first_pad_off, 61);
+    };
+
+    if (q_len == 2) {
+        if (cfg.canonical_bits and .bit_and(q[1], 3) != 0) {
+            rollback_vec(out, saved_len);
+            report err_new(CodeErrorKind::NonCanonical, q_off[1], src[q_off[1]]);
+        };
+        out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+        return written + 1;
+    };
+    if (q_len == 4) {
+        if (cfg.canonical_bits and .bit_and(q[3], 15) != 0) {
+            rollback_vec(out, saved_len);
+            report err_new(CodeErrorKind::NonCanonical, q_off[3], src[q_off[3]]);
+        };
+        out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+        out.push(to_u8(.shl(.bit_and(q[1], 3), 6) + .shl(q[2], 1) + .shr(q[3], 4)));
+        return written + 2;
+    };
+    if (q_len == 5) {
+        if (cfg.canonical_bits and .bit_and(q[4], 1) != 0) {
+            rollback_vec(out, saved_len);
+            report err_new(CodeErrorKind::NonCanonical, q_off[4], src[q_off[4]]);
+        };
+        out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+        out.push(to_u8(.shl(.bit_and(q[1], 3), 6) + .shl(q[2], 1) + .shr(q[3], 4)));
+        out.push(to_u8(.shl(.bit_and(q[3], 15), 4) + .shr(q[4], 1)));
+        return written + 3;
+    };
+    if (cfg.canonical_bits and .bit_and(q[6], 7) != 0) {
+        rollback_vec(out, saved_len);
+        report err_new(CodeErrorKind::NonCanonical, q_off[6], src[q_off[6]]);
+    };
+    out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+    out.push(to_u8(.shl(.bit_and(q[1], 3), 6) + .shl(q[2], 1) + .shr(q[3], 4)));
+    out.push(to_u8(.shl(.bit_and(q[3], 15), 4) + .shr(q[4], 1)));
+    out.push(to_u8(.shl(.bit_and(q[4], 1), 7) + .shl(q[5], 2) + .shr(q[6], 3)));
+    return written + 4;
+};
+
+fun[exp] encode_with(data[bor]: vec[u8], cfg[bor]: Base32Config): str = {
+    var n: int = .len(data);
+    if (n == 0) { return ""; };
+    var[mut] out: vec[u8] = {};
+    out.reserve(encoded_len(n, cfg.encode_pad));
+    var enc: arr[u8, 32] = b32_encode_table([bor]cfg.alphabet);
+    var[mut] i: int = 0;
+    loop (i + 5 <= n) {
+        var b0: int = .widen(data[i]);
+        var b1: int = .widen(data[i + 1]);
+        var b2: int = .widen(data[i + 2]);
+        var b3: int = .widen(data[i + 3]);
+        var b4: int = .widen(data[i + 4]);
+        out.push(enc[.bit_and(.shr(b0, 3), 31)]);
+        out.push(enc[.bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))]);
+        out.push(enc[.bit_and(.shr(b1, 1), 31)]);
+        out.push(enc[.bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))]);
+        out.push(enc[.bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))]);
+        out.push(enc[.bit_and(.shr(b3, 2), 31)]);
+        out.push(enc[.bit_or(.shl(.bit_and(b3, 3), 3), .shr(b4, 5))]);
+        out.push(enc[.bit_and(b4, 31)]);
+        i = i + 5;
+    };
+    var rem: int = n - i;
+    if (rem > 0) {
+        var b0: int = .widen(data[i]);
+        var[mut] b1: int = 0;
+        var[mut] b2: int = 0;
+        var[mut] b3: int = 0;
+        if (rem >= 2) { b1 = .widen(data[i + 1]); };
+        if (rem >= 3) { b2 = .widen(data[i + 2]); };
+        if (rem >= 4) { b3 = .widen(data[i + 3]); };
+        out.push(enc[.bit_and(.shr(b0, 3), 31)]);
+        out.push(enc[.bit_or(.shl(.bit_and(b0, 7), 2), .shr(b1, 6))]);
+        var[mut] emit: int = 2;
+        if (rem >= 2) {
+            out.push(enc[.bit_and(.shr(b1, 1), 31)]);
+            out.push(enc[.bit_or(.shl(.bit_and(b1, 1), 4), .shr(b2, 4))]);
+            emit = 4;
+        };
+        if (rem >= 3) {
+            out.push(enc[.bit_or(.shl(.bit_and(b2, 15), 1), .shr(b3, 7))]);
+            emit = 5;
+        };
+        if (rem >= 4) {
+            out.push(enc[.bit_and(.shr(b3, 2), 31)]);
+            out.push(enc[.shl(.bit_and(b3, 3), 3)]);
+            emit = 7;
+        };
+        if (cfg.encode_pad) {
+            loop (emit < 8) {
+                out.push(61);
+                emit = emit + 1;
+            };
+        };
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] encode(data[bor]: vec[u8]): str = {
+    var cfg: Base32Config = cfg_standard();
+    return encode_with(data, [bor]cfg);
+};
+
+fun[exp] encode_hex(data[bor]: vec[u8]): str = {
+    var cfg: Base32Config = cfg_hex();
+    return encode_with(data, [bor]cfg);
+};
+
+fun[exp] encode_crockford(data[bor]: vec[u8]): str = {
+    var cfg: Base32Config = cfg_crockford();
+    return encode_with(data, [bor]cfg);
+};
+
+fun[exp] decode_with(text: str, cfg[bor]: Base32Config): vec[u8] / CodeError = {
+    var src: vec[u8] = .str_bytes(text);
+    var n: int = .len(src);
+    var[mut] out: vec[u8] = {};
+    if (n == 0) { return out; };
+    var lut: arr[u8, 256] = b32_decode_table([bor]cfg.alphabet, cfg.case_insensitive, cfg.ignore_hyphens);
+    var pmode: int = pad_mode_tag([bor]cfg.pad_mode);
+    out.reserve(((n + 7) / 8) * 5);
+
+    var[mut] q: arr[int, 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] q_off: arr[int, 8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    var[mut] q_len: int = 0;
+    var[mut] seen_pad: bol = false;
+    var[mut] pad_count: int = 0;
+    var[mut] first_pad_off: int = 0;
+
+    var[mut] i: int = 0;
+    loop (i < n) {
+        var b: u8 = src[i];
+        var v: int = .widen(lut[.widen(b)]);
+        if (v == 253) {
+        } else if (v == 255) {
+            report err_new(CodeErrorKind::InvalidByte, i, b);
+        } else if (v == 254) {
+            if (pmode == 1) {
+                report err_new(CodeErrorKind::InvalidPadding, i, b);
+            };
+            if (not seen_pad) {
+                if (q_len != 2 and q_len != 4 and q_len != 5 and q_len != 7) {
+                    report err_new(CodeErrorKind::InvalidPadding, i, b);
+                };
+                seen_pad = true;
+                pad_count = 1;
+                first_pad_off = i;
+            } else {
+                pad_count = pad_count + 1;
+                if (q_len + pad_count > 8) {
+                    report err_new(CodeErrorKind::InvalidPadding, i, b);
+                };
+            };
+        } else {
+            if (seen_pad) {
+                report err_new(CodeErrorKind::InvalidPadding, first_pad_off, 61);
+            };
+            q[q_len] = v;
+            q_off[q_len] = i;
+            q_len = q_len + 1;
+            if (q_len == 8) {
+                out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+                out.push(to_u8(.shl(.bit_and(q[1], 3), 6) + .shl(q[2], 1) + .shr(q[3], 4)));
+                out.push(to_u8(.shl(.bit_and(q[3], 15), 4) + .shr(q[4], 1)));
+                out.push(to_u8(.shl(.bit_and(q[4], 1), 7) + .shl(q[5], 2) + .shr(q[6], 3)));
+                out.push(to_u8(.shl(.bit_and(q[6], 7), 5) + q[7]));
+                q_len = 0;
+            };
+        };
+        i = i + 1;
+    };
+
+    if (q_len == 0) { return out; };
+    if (q_len == 1 or q_len == 3 or q_len == 6) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var need_pad: int = 8 - q_len;
+    if (pmode == 0 and pad_count != need_pad) {
+        report err_new(CodeErrorKind::InvalidPadding, n, 61);
+    };
+    if (pmode == 2 and pad_count != 0 and pad_count != need_pad) {
+        report err_new(CodeErrorKind::InvalidPadding, first_pad_off, 61);
+    };
+
+    if (q_len == 2) {
+        if (cfg.canonical_bits and .bit_and(q[1], 3) != 0) {
+            report err_new(CodeErrorKind::NonCanonical, q_off[1], src[q_off[1]]);
+        };
+        out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+        return out;
+    };
+    if (q_len == 4) {
+        if (cfg.canonical_bits and .bit_and(q[3], 15) != 0) {
+            report err_new(CodeErrorKind::NonCanonical, q_off[3], src[q_off[3]]);
+        };
+        out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+        out.push(to_u8(.shl(.bit_and(q[1], 3), 6) + .shl(q[2], 1) + .shr(q[3], 4)));
+        return out;
+    };
+    if (q_len == 5) {
+        if (cfg.canonical_bits and .bit_and(q[4], 1) != 0) {
+            report err_new(CodeErrorKind::NonCanonical, q_off[4], src[q_off[4]]);
+        };
+        out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+        out.push(to_u8(.shl(.bit_and(q[1], 3), 6) + .shl(q[2], 1) + .shr(q[3], 4)));
+        out.push(to_u8(.shl(.bit_and(q[3], 15), 4) + .shr(q[4], 1)));
+        return out;
+    };
+    if (cfg.canonical_bits and .bit_and(q[6], 7) != 0) {
+        report err_new(CodeErrorKind::NonCanonical, q_off[6], src[q_off[6]]);
+    };
+    out.push(to_u8(.shl(q[0], 3) + .shr(q[1], 2)));
+    out.push(to_u8(.shl(.bit_and(q[1], 3), 6) + .shl(q[2], 1) + .shr(q[3], 4)));
+    out.push(to_u8(.shl(.bit_and(q[3], 15), 4) + .shr(q[4], 1)));
+    out.push(to_u8(.shl(.bit_and(q[4], 1), 7) + .shl(q[5], 2) + .shr(q[6], 3)));
+    return out;
+};
+
+fun[exp] decode(text: str): vec[u8] / CodeError = {
+    var cfg: Base32Config = cfg_standard();
+    return decode_with(text, [bor]cfg) || report;
+};
+
+fun[exp] decode_hex(text: str): vec[u8] / CodeError = {
+    var cfg: Base32Config = cfg_hex();
+    return decode_with(text, [bor]cfg) || report;
+};
+
+fun[exp] decode_crockford(text: str): vec[u8] / CodeError = {
+    var cfg: Base32Config = cfg_crockford();
+    return decode_with(text, [bor]cfg) || report;
+};
+
+fun[exp] encode_crockford_u64(val: u64, with_check: bol): str = {
+    var enc: arr[u8, 32] = b32_encode_table([bor]Base32Alphabet::Crockford);
+    var[mut] rev: vec[u8] = {};
+    rev.reserve(16);
+    var[mut] v: u64 = val;
+    if (v == 0) {
+        rev.push(enc[0]);
+    } else {
+        loop (v > 0) {
+            var digit_u64: u64 = v % 32;
+            var digit: int = .narrow(digit_u64) || 0;
+            rev.push(enc[digit]);
+            v = v / 32;
+        };
+    };
+    var[mut] out: vec[u8] = {};
+    out.reserve(.len(rev) + 1);
+    var[mut] i: int = .len(rev) - 1;
+    loop (i >= 0) {
+        out.push(rev[i]);
+        i = i - 1;
+    };
+    if (with_check) {
+        var rem_u64: u64 = val % 37;
+        var rem: int = .narrow(rem_u64) || 0;
+        out.push(crockford_check_char(rem));
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] decode_crockford_u64(text: str, with_check: bol): u64 / CodeError = {
+    var src: vec[u8] = .str_bytes(text);
+    var n: int = .len(src);
+    var[mut] chars: vec[u8] = {};
+    var[mut] offs: vec[int] = {};
+    chars.reserve(n);
+    offs.reserve(n);
+    var[mut] i: int = 0;
+    loop (i < n) {
+        if (src[i] != 45) {
+            chars.push(src[i]);
+            offs.push(i);
+        };
+        i = i + 1;
+    };
+    var count: int = .len(chars);
+    if (count == 0 or (with_check and count < 2)) {
+        report err_new(CodeErrorKind::InvalidLength, n, 0);
+    };
+    var[mut] data_len: int = count;
+    if (with_check) { data_len = count - 1; };
+    var lut: arr[u8, 256] = b32_decode_table([bor]Base32Alphabet::Crockford, true, false);
+    var max_before_mul: u64 = 576460752303423487;
+    var[mut] acc: u64 = 0;
+    i = 0;
+    loop (i < data_len) {
+        var b: u8 = chars[i];
+        var v: int = .widen(lut[.widen(b)]);
+        if (v >= 32) {
+            report err_new(CodeErrorKind::InvalidByte, offs[i], b);
+        };
+        if (acc > max_before_mul) {
+            report err_new(CodeErrorKind::Overflow, offs[i], b);
+        };
+        var dv: u64 = .widen(b32_u8_digit(v));
+        acc = (acc * 32) + dv;
+        i = i + 1;
+    };
+    if (with_check) {
+        var chk_b: u8 = chars[data_len];
+        var chk_off: int = offs[data_len];
+        var got: int = crockford_check_val(chk_b);
+        if (got < 0) {
+            report err_new(CodeErrorKind::InvalidByte, chk_off, chk_b);
+        };
+        var exp_u64: u64 = acc % 37;
+        var exp_rem: int = .narrow(exp_u64) || 0;
+        if (got != exp_rem) {
+            report err_new(CodeErrorKind::InvalidChecksum, chk_off, chk_b);
+        };
+    };
+    return acc;
+};
+
+fun b32_u8_digit(v: int): u8 = {
+    return .narrow(v) || 0;
+};
+
+fun[exp] validate(text: str, cfg[bor]: Base32Config): bol = {
+    return not check(decode_with(text, cfg));
+};
+
+thm[exp] encoded_len_padded_nonneg_and_mod8(n: int):
+0 <= n and n <= 1000000 ->
+encoded_len(n, true) >= 0 and encoded_len(n, true) % 8 == 0 = prf {
+    fix h;
+    unf encoded_len;
+    lia;
+};
+
+thm[exp] encoded_len_unpadded_nonneg(n: int):
+0 <= n and n <= 1000000 ->
+encoded_len(n, false) >= 0 = prf {
+    fix h;
+    unf encoded_len;
+    lia;
+};

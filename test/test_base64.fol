@@ -1,0 +1,121 @@
+// Phase 2 tests: RFC 4648 Base64/Base64URL/MIME, canonical trailing-bit rejection, rollback, and fuzzing.
+
+pro[] test_b64_err(
+    label: str,
+    input: str,
+    cfg[bor]: libcode::Base64Config,
+    want_kind: libcode::CodeErrorKind,
+    want_off: int,
+): int = {
+    var _dec: vec[u8] = libcode::base64::decode_with(input, cfg) || on(e) {
+        var ok: bol = libcode::err_kind_eq([bor]e.kind, [bor]want_kind) and e.offset == want_off;
+        return expect_true(label, ok);
+    };
+    return expect_true(label, false);
+};
+
+pro[] run_base64_tests(): int = {
+    var[mut] bad: int = 0;
+    var empty: vec[u8] = {};
+    var cfg_std: libcode::Base64Config = libcode::base64::cfg_standard();
+    var cfg_np: libcode::Base64Config = libcode::base64::cfg_standard_no_pad();
+    var cfg_mime: libcode::Base64Config = libcode::base64::cfg_mime();
+    var cfg_len: libcode::Base64Config = libcode::base64::cfg_lenient();
+
+    // RFC 4648 Section 10 Base64 vectors
+    bad = bad + expect_true("b64 enc empty", libcode::base64::encode_str("") == "");
+    bad = bad + expect_true("b64 enc f", libcode::base64::encode_str("f") == "Zg==");
+    bad = bad + expect_true("b64 enc fo", libcode::base64::encode_str("fo") == "Zm8=");
+    bad = bad + expect_true("b64 enc foo", libcode::base64::encode_str("foo") == "Zm9v");
+    bad = bad + expect_true("b64 enc foob", libcode::base64::encode_str("foob") == "Zm9vYg==");
+    bad = bad + expect_true("b64 enc fooba", libcode::base64::encode_str("fooba") == "Zm9vYmE=");
+    bad = bad + expect_true("b64 enc foobar", libcode::base64::encode_str("foobar") == "Zm9vYmFy");
+
+    bad = bad + expect_true("b64 dec empty", .str_from_bytes(libcode::base64::decode("") || [cln]empty) == "");
+    bad = bad + expect_true("b64 dec f", .str_from_bytes(libcode::base64::decode("Zg==") || [cln]empty) == "f");
+    bad = bad + expect_true("b64 dec fo", .str_from_bytes(libcode::base64::decode("Zm8=") || [cln]empty) == "fo");
+    bad = bad + expect_true("b64 dec foo", .str_from_bytes(libcode::base64::decode("Zm9v") || [cln]empty) == "foo");
+    bad = bad + expect_true("b64 dec foob", .str_from_bytes(libcode::base64::decode("Zm9vYg==") || [cln]empty) == "foob");
+    bad = bad + expect_true("b64 dec fooba", .str_from_bytes(libcode::base64::decode("Zm9vYmE=") || [cln]empty) == "fooba");
+    bad = bad + expect_true("b64 dec foobar", .str_from_bytes(libcode::base64::decode("Zm9vYmFy") || [cln]empty) == "foobar");
+
+    // Standard vs URL-safe alphabets (padded and unpadded)
+    var url_bin: vec[u8] = { 251, 255, 191 };
+    bad = bad + expect_true("b64 std +/+/", libcode::base64::encode([bor]url_bin) == "+/+/");
+    bad = bad + expect_true("b64 url -_-_", libcode::base64::encode_url([bor]url_bin) == "-_-_");
+    var url_dec: vec[u8] = libcode::base64::decode_url("-_-_") || [cln]empty;
+    bad = bad + expect_true("b64 url dec -_-_", libcode::bytes_eq([bor]url_bin, [bor]url_dec));
+
+    var url_p: vec[u8] = { 251, 255 };
+    bad = bad + expect_true("b64 url padded", libcode::base64::encode_url([bor]url_p) == "-_8=");
+    bad = bad + expect_true("b64 url nopad", libcode::base64::encode_url_no_pad([bor]url_p) == "-_8");
+    var url_np_dec: vec[u8] = libcode::base64::decode_url_no_pad("-_8") || [cln]empty;
+    bad = bad + expect_true("b64 url nopad dec", libcode::bytes_eq([bor]url_p, [bor]url_np_dec));
+
+    // MIME 76-char CRLF line wrapping and whitespace skipping
+    var[mut] mime_in: vec[u8] = {};
+    var[mut] i: int = 0;
+    loop (i < 60) {
+        mime_in.push(libcode::to_u8(65 + (i % 26)));
+        i = i + 1;
+    };
+    var mime_enc: str = libcode::base64::encode_with([bor]mime_in, [bor]cfg_mime);
+    bad = bad + expect_true("b64 mime len 80+2 CRLF", .len(mime_enc) == 82);
+    var mime_dec: vec[u8] = libcode::base64::decode_with(mime_enc, [bor]cfg_mime) || [cln]empty;
+    bad = bad + expect_true("b64 mime roundtrip", libcode::bytes_eq([bor]mime_in, [bor]mime_dec));
+
+    // Zero-alloc encode_slice_into and encode_into
+    var raw_src: vec[u8] = .str_bytes("xxfoobaryy");
+    var[mut] slice_out: vec[u8] = { 60 };
+    libcode::base64::encode_slice_into([mut, bor]slice_out, [bor]raw_src, 2, 8, [bor]cfg_std);
+    slice_out.push(62);
+    bad = bad + expect_true("b64 encode_slice_into", .str_from_bytes(slice_out) == "<Zm9vYmFy>");
+
+    // Non-canonical trailing bit malleability rejection (strict vs lenient)
+    bad = bad + test_b64_err("b64 non-canonical 2-char Zh==", "Zh==", [bor]cfg_std, libcode::CodeErrorKind::NonCanonical, 1);
+    bad = bad + test_b64_err("b64 non-canonical 3-char Zm9=", "Zm9=", [bor]cfg_std, libcode::CodeErrorKind::NonCanonical, 2);
+    bad = bad + expect_true("b64 lenient accepts Zh==", .str_from_bytes(libcode::base64::decode_with("Zh==", [bor]cfg_len) || [cln]empty) == "f");
+    bad = bad + expect_true("b64 lenient accepts Zm9=", .str_from_bytes(libcode::base64::decode_with("Zm9=", [bor]cfg_len) || [cln]empty) == "fo");
+
+    // Structural errors: rem==1, invalid padding, invalid byte
+    bad = bad + test_b64_err("b64 rem==1 invalid length", "A", [bor]cfg_np, libcode::CodeErrorKind::InvalidLength, 1);
+    bad = bad + test_b64_err("b64 missing pad in canonical", "Zg", [bor]cfg_std, libcode::CodeErrorKind::InvalidPadding, 2);
+    bad = bad + test_b64_err("b64 pad rejected in PadMode::None", "Zg==", [bor]cfg_np, libcode::CodeErrorKind::InvalidPadding, 2);
+    bad = bad + test_b64_err("b64 misplaced mid-stream pad", "Zg==Zg==", [bor]cfg_std, libcode::CodeErrorKind::InvalidPadding, 2);
+    bad = bad + test_b64_err("b64 invalid char offset", "Zm9v!mFy", [bor]cfg_std, libcode::CodeErrorKind::InvalidByte, 4);
+    bad = bad + expect_true("b64 validate true/false",
+        libcode::base64::validate("Zm9vYmFy", [bor]cfg_std) and not libcode::base64::validate("Zh==", [bor]cfg_std));
+
+    // Transactional rollback on decode_into error
+    var[mut] rb_out: vec[u8] = { 222, 173 };
+    var bad_in: vec[u8] = .str_bytes("Zm9vYmFyZh==");
+    var rb_fail: bol = check(libcode::base64::decode_into([mut, bor]rb_out, [bor]bad_in, [bor]cfg_std));
+    var sentinel: vec[u8] = { 222, 173 };
+    bad = bad + expect_true("b64 decode_into rollback", rb_fail and libcode::bytes_eq([bor]rb_out, [bor]sentinel));
+
+    // Deterministic seeded roundtrip across lengths 0..64
+    var[mut] rng: std::rand::Rng = std::rand::seeded(424242);
+    var[mut] fuzz_ok: bol = true;
+    var[mut] sz: int = 0;
+    loop (sz <= 64) {
+        var[mut] payload: vec[u8] = {};
+        var[mut] j: int = 0;
+        loop (j < sz) {
+            var d: std::rand::Draw = std::rand::next_range(rng, 0, 256);
+            rng = d.rng;
+            payload.push(libcode::to_u8(d.value));
+            j = j + 1;
+        };
+        var e1: str = libcode::base64::encode([bor]payload);
+        var d1: vec[u8] = libcode::base64::decode(e1) || [cln]empty;
+        var e2: str = libcode::base64::encode_url_no_pad([bor]payload);
+        var d2: vec[u8] = libcode::base64::decode_url_no_pad(e2) || [cln]empty;
+        if (not libcode::bytes_eq([bor]payload, [bor]d1) or not libcode::bytes_eq([bor]payload, [bor]d2)) {
+            fuzz_ok = false;
+        };
+        sz = sz + 1;
+    };
+    bad = bad + expect_true("b64 seeded roundtrip 0..64 bytes", fuzz_ok);
+
+    return bad;
+};

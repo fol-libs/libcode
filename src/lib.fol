@@ -3,5 +3,7 @@
 use std: pkg = {"std"};
 
 use[exp] hex: loc = {"hex"};
+use[exp] base64: loc = {"base64"};
+use[exp] base32: loc = {"base32"};
 
 con[exp] VERSION: str = "0.1.0";
