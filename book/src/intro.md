@@ -12,13 +12,13 @@
 
 ## Comparison with Bundled `std::codec`
 
-Bundled `std::codec` provides six minimal string helpers (`hex_encode`, `hex_decode`, `base64_encode`, `base64_decode`, `crc32`, `crc32_hex`). `libcode` extends and supersedes the encoding routines whenever binary `vec[u8]` payloads or strict protocol semantics are required:
+Bundled `std::codec` provides hex, Base64 and CRC-32 for `str` and for bytes (`hex_encode_bytes`, `base64_decode_bytes`, `crc32_bytes`, ...). `libcode` extends and supersedes the encoding routines whenever streaming into buffers, exact error positions or other protocols are required:
 
 | Capability | Bundled `std::codec` | `libcode` |
 |---|---|---|
-| Binary `vec[u8]` payloads | `str`-only | Native `[bor] vec[u8]` and `[mut, bor] vec[u8]` buffer writers |
-| Error reporting | Returns `""` on malformed input | `T / CodeError` with exact `kind`, `offset`, and `byte_val` |
-| Base64 trailing-bit malleability | Accepted silently | Rejected (`CodeErrorKind::NonCanonical`) by default |
+| Binary `vec[u8]` payloads | One-shot `*_bytes` routines | Native `[bor] vec[u8]` and `[mut, bor] vec[u8]` buffer writers |
+| Error reporting | `*_decode_bytes` report `std::codec::Error` with a message; the `str` forms return `""` | `T / CodeError` with exact `kind`, `offset`, and `byte_val` |
+| Base64 trailing-bit malleability | Rejected | Rejected (`CodeErrorKind::NonCanonical`) by default |
 | Base64URL / unpadded / MIME | Not supported | Full `Base64Config` presets + `encode_slice_into` |
 | Base32, Base58, Base85, Bech32, Punycode, Percent, Multibase, Varints, IDs | Not present | Complete RFC/BIP-compliant pure-FOL implementations |
 | Checksums (`crc32`) | Included in `std::codec` | Intentionally omitted (owned by `std::hash` / `libhash`) |
