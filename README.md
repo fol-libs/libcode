@@ -1,6 +1,6 @@
 # libcode
 
-Pure-FOL (`fol 0.8.1`, `fol_model = "memo"`, bundled `std` only) library for binary-to-text encodings, variable-length integers, and compact sortable identifiers.
+Pure-FOL (`fol` 0.11.1 or newer, `fol_model = "memo"`, bundled `std` only) library for binary-to-text encodings, variable-length integers, and compact sortable identifiers.
 
 ## Features
 

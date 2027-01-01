@@ -1,6 +1,6 @@
 # Introduction
 
-`libcode` is a pure-FOL (`fol 0.8.1`, `fol_model = "memo"`) library providing binary-to-text encodings, variable-length integers, and globally unique sortable identifiers with zero external dependencies beyond FOL's bundled `std`.
+`libcode` is a pure-FOL (`fol` 0.11.1 or newer, `fol_model = "memo"`) library providing binary-to-text encodings, variable-length integers, and globally unique sortable identifiers with zero external dependencies beyond FOL's bundled `std`.
 
 ## Scope & Design Principles
 
