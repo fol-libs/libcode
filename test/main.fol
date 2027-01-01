@@ -31,7 +31,7 @@ pro[] expect_true(label: str, ok: bol): int = {
 
 pro[] main(): int = {
     var[mut] bad: int = 0;
-    bad = bad + expect_true("libcode version is non-empty", libcode::VERSION == "0.1.0");
+    bad = bad + expect_true("libcode version is non-empty", libcode::VERSION == "0.1.1");
     bad = bad + run_hex_tests();
     bad = bad + run_base64_tests();
     bad = bad + run_base32_tests();

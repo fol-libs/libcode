@@ -37,7 +37,7 @@ build.add_dep({
     alias = "libcode",
     source = "git",
     target = "git+https://github.com/fol-libs/libcode.git",
-    version = "tag:v0.1.0",
+    version = "tag:v0.1.1",
 });
 ```
 

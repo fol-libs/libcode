@@ -1,6 +1,6 @@
 # Installation & Build Recipes
 
-`libcode` targets FOL `0.8.1` with `fol_model = "memo"` and depends only on FOL's bundled `std` library.
+`libcode` needs FOL `0.11.1` or newer with `fol_model = "memo"` and depends only on FOL's bundled `std` library.
 
 ## Adding `libcode` as a Dependency
 
@@ -11,7 +11,7 @@ build.add_dep({
     alias = "libcode",
     source = "git",
     target = "git+https://github.com/fol-libs/libcode.git",
-    version = "tag:v0.1.0",
+    version = "tag:v0.1.1",
 });
 ```
 
